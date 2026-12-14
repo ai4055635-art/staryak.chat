@@ -180,6 +180,24 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    // MailOutboxDoc validation blueprint (Firebase Trigger Email Extension schema)
+    function isValidMailDoc(data) {
+      return data.keys().hasAll(['ownerId', 'to', 'message', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'to', 'replyTo', 'message', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.to is list && data.to.size() >= 1 && data.to.size() <= 5
+        && data.to[0] is string && data.to[0].size() >= 4 && data.to[0].size() <= 120
+        && (!('replyTo' in data) || (data.replyTo is string && data.replyTo.size() >= 4 && data.replyTo.size() <= 120))
+        && data.message is map
+        && data.message.keys().hasAll(['subject', 'text', 'html'])
+        && data.message.keys().hasOnly(['subject', 'text', 'html'])
+        && data.message.subject is string && data.message.subject.size() >= 1 && data.message.subject.size() <= 200
+        && data.message.text is string && data.message.text.size() <= 8000
+        && data.message.html is string && data.message.html.size() <= 16000
+        && data.createdAt is timestamp;
+    }
+
     // Unique @username lookup (exact handle get only, listing disabled to prevent enumeration)
     match /usernames/{username} {
       allow get: if isValidUsername(username);
@@ -195,6 +213,19 @@ service cloud.firestore {
       allow delete: if isValidUsername(username)
         && isSignedIn()
         && existing().uid == request.auth.uid;
+    }
+
+    // Firebase Trigger Email outbox (strictly owner-isolated)
+    match /mail/{mailId} {
+      allow get: if isValidId(mailId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isValidId(mailId)
+        && isSignedIn()
+        && isValidMailDoc(incoming())
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
     }
 
     // Users collection (PII strictly owner-isolated)

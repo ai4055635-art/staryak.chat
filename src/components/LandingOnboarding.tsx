@@ -15,6 +15,7 @@ import {
   Eye,
   EyeOff,
   LogIn,
+  RefreshCw,
 } from 'lucide-react';
 import { UserProfile } from '../types';
 import {
@@ -22,7 +23,10 @@ import {
   isValidUsernameFormat,
   normalizeUsername,
 } from '../services/firestoreSync';
-import { fetchEmailServerStatus, postEmailApi } from '../utils/emailClient';
+import {
+  reloadAndCheckEmailVerified,
+  sendFirebaseVerificationEmail,
+} from '../services/firebaseEmail';
 
 export interface RegisterAccountPayload {
   email: string;
@@ -37,8 +41,13 @@ export interface RegisterAccountPayload {
 interface LandingOnboardingProps {
   profile: UserProfile;
   authLoading?: boolean;
+  awaitingEmailVerification?: boolean;
   onPasswordLogin: (identifier: string, password: string) => Promise<string | null>;
-  onPasswordRegister: (payload: RegisterAccountPayload) => Promise<string | null>;
+  onPasswordRegister: (
+    payload: RegisterAccountPayload
+  ) => Promise<{ error: string | null; verificationSent: boolean }>;
+  onCompleteRegistration: (verified?: boolean) => void;
+  onPasswordReset: (identifier: string) => Promise<{ email?: string; error?: string }>;
 }
 
 const AVATAR_COLORS = [
@@ -64,24 +73,28 @@ const FEATURE_ITEMS = [
 export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
   profile,
   authLoading = false,
+  awaitingEmailVerification = false,
   onPasswordLogin,
   onPasswordRegister,
+  onCompleteRegistration,
+  onPasswordReset,
 }) => {
-  const [view, setView] = useState<'landing' | 'login' | 'register'>('landing');
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [view, setView] = useState<'landing' | 'login' | 'register'>(
+    awaitingEmailVerification ? 'register' : 'landing'
+  );
+  const [step, setStep] = useState<1 | 2 | 3>(awaitingEmailVerification ? 3 : 1);
 
   // Login state
   const [loginIdentifier, setLoginIdentifier] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [resetNotice, setResetNotice] = useState('');
 
   // Register state
   const [email, setEmail] = useState(profile.contact || '');
   const [username, setUsername] = useState(profile.username || '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [code, setCode] = useState('');
-  const [resendConnected, setResendConnected] = useState<boolean | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const [name, setName] = useState(profile.name || '');
@@ -89,33 +102,14 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
   const [selectedColor, setSelectedColor] = useState(profile.avatarColor || AVATAR_COLORS[0]);
   const [selectedEmoji, setSelectedEmoji] = useState<string>('');
   const [error, setError] = useState('');
-  const [emailSendFailed, setEmailSendFailed] = useState(false);
+  const [verificationStatus, setVerificationStatus] = useState('');
 
   useEffect(() => {
-    fetchEmailServerStatus(false)
-      .then((d) => setResendConnected(d.connected))
-      .catch(() => setResendConnected(false));
-  }, []);
-
-  const requestEmailVerificationCode = async (targetEmail: string): Promise<'sent' | 'not_configured' | 'error'> => {
-    try {
-      const { ok, status, data } = await postEmailApi<{ sent?: boolean; error?: string }>(
-        '/api/auth/request-code',
-        { contact: targetEmail }
-      );
-      if (status === 503) {
-        return 'not_configured';
-      }
-      if (!ok || !data?.sent) {
-        setError(data?.error || 'Bestätigungscode konnte nicht gesendet werden.');
-        return 'error';
-      }
-      return 'sent';
-    } catch {
-      setError('Mail-Server vorübergehend nicht erreichbar. Du kannst ohne Code fortfahren.');
-      return 'error';
+    if (awaitingEmailVerification) {
+      setView('register');
+      setStep(3);
     }
-  };
+  }, [awaitingEmailVerification]);
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -126,6 +120,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
     }
     setSubmitting(true);
     setError('');
+    setResetNotice('');
     try {
       const errMsg = await onPasswordLogin(loginIdentifier.trim(), loginPassword);
       if (errMsg) {
@@ -136,11 +131,33 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
     }
   };
 
+  const handleForgotPassword = async () => {
+    if (submitting || authLoading) return;
+    if (!loginIdentifier.trim()) {
+      setError('Bitte gib zuerst oben deine E-Mail-Adresse oder deinen @benutzernamen ein.');
+      return;
+    }
+    setSubmitting(true);
+    setError('');
+    setResetNotice('');
+    try {
+      const res = await onPasswordReset(loginIdentifier.trim());
+      if (res.error) {
+        setError(res.error);
+      } else {
+        setResetNotice(
+          `Firebase hat eine Passwort-Reset-E-Mail an ${res.email || 'deine Adresse'} gesendet. Bitte prüfe auch deinen Spam-Ordner.`
+        );
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleStep1Next = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setError('');
-    setEmailSendFailed(false);
 
     const trimmedEmail = email.trim().toLowerCase();
     const cleanHandle = normalizeUsername(username);
@@ -165,32 +182,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
         setError(`@${cleanHandle} ist leider schon vergeben. Bitte wähle einen anderen.`);
         return;
       }
-
-      let isMailConnected = resendConnected;
-      if (!isMailConnected) {
-        try {
-          const st = await fetchEmailServerStatus(false);
-          isMailConnected = st.connected;
-          setResendConnected(st.connected);
-        } catch {
-          isMailConnected = false;
-        }
-      }
-
-      if (isMailConnected) {
-        const result = await requestEmailVerificationCode(trimmedEmail);
-        if (result === 'error') {
-          setEmailSendFailed(true);
-          return;
-        }
-        if (result === 'sent') {
-          setCode('');
-          setStep(2);
-          return;
-        }
-      }
-
-      setStep(3);
+      setStep(2);
     } catch {
       setError('Benutzername konnte gerade nicht geprüft werden. Bitte versuche es erneut.');
     } finally {
@@ -198,33 +190,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
     }
   };
 
-  const handleStep2Next = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = code.replace(/\s+/g, '');
-    if (cleaned.length !== 6) {
-      setError('Bitte gib den 6-stelligen Bestätigungscode aus deiner E-Mail ein.');
-      return;
-    }
-    setSubmitting(true);
-    setError('');
-    try {
-      const { ok, data } = await postEmailApi<{ verified?: boolean; error?: string }>(
-        '/api/auth/verify-code',
-        { contact: email.trim().toLowerCase(), code: cleaned }
-      );
-      if (!ok || !data?.verified) {
-        setError(data?.error || 'Der Bestätigungscode ist ungültig.');
-        return;
-      }
-      setStep(3);
-    } catch {
-      setError('Verifizierung fehlgeschlagen.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleStep3Finish = async (e: React.FormEvent) => {
+  const handleStep2CreateAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting || authLoading) return;
     const trimmedName = name.trim();
@@ -240,8 +206,9 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
 
     setSubmitting(true);
     setError('');
+    setVerificationStatus('');
     try {
-      const errMsg = await onPasswordRegister({
+      const res = await onPasswordRegister({
         email: email.trim().toLowerCase(),
         username: normalizeUsername(username),
         password,
@@ -250,9 +217,56 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
         avatarEmoji: selectedEmoji || undefined,
         secretPin: cleanedPin,
       });
-      if (errMsg) {
-        setError(errMsg);
+      if (res.error) {
+        setError(res.error);
+        return;
       }
+      setVerificationStatus(
+        res.verificationSent
+          ? `Firebase hat eine Bestätigungs-E-Mail an ${email.trim().toLowerCase()} gesendet.`
+          : 'Konto erstellt! Du kannst die Bestätigungs-E-Mail hier jederzeit erneut senden.'
+      );
+      setStep(3);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCheckFirebaseVerification = async () => {
+    if (submitting) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      const status = await reloadAndCheckEmailVerified();
+      if (status.emailVerified) {
+        onCompleteRegistration(true);
+      } else {
+        setVerificationStatus(
+          'Noch nicht bestätigt. Bitte öffne den Link in deiner Firebase-E-Mail und tippe erneut auf „Bestätigung prüfen“.'
+        );
+      }
+    } catch {
+      setError('Status konnte gerade nicht aktualisiert werden.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResendFirebaseVerification = async () => {
+    if (submitting) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      await sendFirebaseVerificationEmail();
+      setVerificationStatus(
+        `Neue Firebase-Bestätigungs-E-Mail an ${email.trim().toLowerCase() || profile.contact} gesendet!`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'E-Mail konnte gerade nicht gesendet werden. Bitte warte einen Moment.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -316,6 +330,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
                 type="button"
                 onClick={() => {
                   setError('');
+                  setResetNotice('');
                   setView('login');
                 }}
                 className="w-full min-h-[48px] px-6 py-3 rounded-full bg-[#131726]/95 border border-white/15 hover:border-[#8B9BFF] transition-all text-slate-100 font-medium text-sm flex items-center justify-center gap-2 cursor-pointer"
@@ -327,7 +342,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
 
             <p className="mt-6 text-xs text-slate-400 flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-[#FBBF24]" />
-              <span>Anmeldung per E-Mail oder @benutzername · Cloud-Sync inklusive</span>
+              <span>Firebase E-Mail &amp; @benutzername · Cloud-Sync inklusive</span>
             </p>
           </>
         )}
@@ -339,6 +354,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
                 type="button"
                 onClick={() => {
                   setError('');
+                  setResetNotice('');
                   setView('landing');
                 }}
                 className="inline-flex items-center gap-1.5 text-sm text-slate-400 hover:text-white transition-colors min-h-[40px] px-2 -ml-2 cursor-pointer"
@@ -375,9 +391,17 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                  Passwort
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-medium text-slate-300">Passwort</label>
+                  <button
+                    type="button"
+                    onClick={handleForgotPassword}
+                    disabled={submitting || authLoading}
+                    className="text-xs text-[#8B9BFF] hover:underline cursor-pointer disabled:opacity-60"
+                  >
+                    Passwort vergessen?
+                  </button>
+                </div>
                 <div className="relative">
                   <input
                     type={showLoginPassword ? 'text' : 'password'}
@@ -398,6 +422,9 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
                 </div>
               </div>
 
+              {resetNotice && (
+                <p className="text-xs text-emerald-400 leading-relaxed">{resetNotice}</p>
+              )}
               {error && <p className="text-xs text-rose-400 leading-relaxed">{error}</p>}
 
               <button
@@ -415,6 +442,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
                   type="button"
                   onClick={() => {
                     setError('');
+                    setResetNotice('');
                     setStep(1);
                     setView('register');
                   }}
@@ -430,23 +458,28 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
         {view === 'register' && (
           <div className="w-full max-w-md bg-[#131726]/95 border border-white/10 rounded-3xl p-6 sm:p-8 text-left shadow-2xl">
             <div className="flex items-center justify-between mb-6">
-              <button
-                type="button"
-                onClick={() => {
-                  setError('');
-                  if (step === 1) {
-                    setView('landing');
-                  } else if (step === 3 && !resendConnected) {
-                    setStep(1);
-                  } else {
-                    setStep((prev) => (prev > 1 ? ((prev - 1) as 1 | 2) : 1));
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 text-sm text-slate-400 hover:text-white transition-colors min-h-[40px] px-2 -ml-2 cursor-pointer"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Zurück</span>
-              </button>
+              {step < 3 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError('');
+                    if (step === 1) {
+                      setView('landing');
+                    } else {
+                      setStep(1);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 text-sm text-slate-400 hover:text-white transition-colors min-h-[40px] px-2 -ml-2 cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Zurück</span>
+                </button>
+              ) : (
+                <span className="text-xs text-[#FBBF24] font-medium inline-flex items-center gap-1">
+                  <Mail className="w-3.5 h-3.5" />
+                  <span>Firebase E-Mail</span>
+                </span>
+              )}
 
               <div className="flex items-center gap-2">
                 {[1, 2, 3].map((idx) => (
@@ -489,12 +522,10 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
                     autoFocus
                     required
                   />
-                  {resendConnected && (
-                    <p className="mt-1.5 text-[11px] text-slate-400 flex items-center gap-1.5">
-                      <Mail className="w-3 h-3 text-[#8B9BFF]" />
-                      <span>Wir senden dir zur Bestätigung einen Code per Resend.</span>
-                    </p>
-                  )}
+                  <p className="mt-1.5 text-[11px] text-slate-400 flex items-center gap-1.5">
+                    <Mail className="w-3 h-3 text-[#8B9BFF]" />
+                    <span>Bestätigung läuft direkt über Firebase E-Mail.</span>
+                  </p>
                 </div>
 
                 <div>
@@ -555,81 +586,11 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
                   <span>{submitting ? 'Wird geprüft…' : 'Weiter'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
-
-                {emailSendFailed && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setError('');
-                      setEmailSendFailed(false);
-                      setStep(3);
-                    }}
-                    className="w-full min-h-[42px] rounded-full bg-[#0B0E17] border border-white/15 hover:border-[#8B9BFF] text-slate-200 text-xs font-medium transition-colors cursor-pointer"
-                  >
-                    Ohne E-Mail-Code fortfahren
-                  </button>
-                )}
               </form>
             )}
 
             {step === 2 && (
-              <form onSubmit={handleStep2Next} className="space-y-4">
-                <div>
-                  <h2 className="font-display text-xl font-bold text-white mb-1">
-                    E-Mail bestätigen
-                  </h2>
-                  <p className="text-sm text-slate-400">
-                    Gib den 6-stelligen Bestätigungscode für{' '}
-                    <span className="text-slate-200">{email}</span> ein.
-                  </p>
-                </div>
-
-                <div className="px-3.5 py-2.5 rounded-xl bg-[#6366F1]/15 border border-[#8B9BFF]/35 text-xs text-slate-200 flex items-start gap-2">
-                  <Mail className="w-4 h-4 text-[#FBBF24] shrink-0 mt-0.5" />
-                  <span>
-                    Wir haben dir einen 6-stelligen Bestätigungscode per E-Mail über Resend gesendet. Bitte prüfe auch deinen Spam-Ordner.
-                  </span>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-medium text-slate-300">Bestätigungscode</label>
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => requestEmailVerificationCode(email.trim().toLowerCase())}
-                      className="text-xs text-[#8B9BFF] hover:underline cursor-pointer"
-                    >
-                      Neuen Code senden
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    value={code}
-                    onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, ''))}
-                    placeholder="••••••"
-                    className="w-full px-4 py-3 rounded-xl bg-[#0B0E17] border border-white/12 text-white placeholder:text-slate-500 focus:outline-none focus:border-[#8B9BFF] text-center font-mono text-lg tracking-[0.4em]"
-                    autoFocus
-                  />
-                </div>
-
-                {error && <p className="text-xs text-rose-400">{error}</p>}
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full min-h-[48px] rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] disabled:opacity-60 text-white font-semibold text-sm hover:brightness-110 transition-all flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <span>{submitting ? 'Wird geprüft…' : 'Bestätigen'}</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </form>
-            )}
-
-            {step === 3 && (
-              <form onSubmit={handleStep3Finish} className="space-y-4">
+              <form onSubmit={handleStep2CreateAccount} className="space-y-4">
                 <div>
                   <h2 className="font-display text-xl font-bold text-white mb-1">
                     Dein StarYak-Profil
@@ -736,10 +697,63 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
                   disabled={submitting || authLoading}
                   className="w-full min-h-[48px] rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] disabled:opacity-60 text-white font-semibold text-sm hover:brightness-110 transition-all flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <span>{submitting || authLoading ? 'Konto wird erstellt…' : 'Loschatten'}</span>
-                  <Sparkles className="w-4 h-4 text-[#FBBF24]" />
+                  <span>{submitting || authLoading ? 'Konto wird erstellt…' : 'Konto erstellen'}</span>
+                  <ArrowRight className="w-4 h-4" />
                 </button>
               </form>
+            )}
+
+            {step === 3 && (
+              <div className="space-y-4">
+                <div>
+                  <h2 className="font-display text-xl font-bold text-white mb-1">
+                    E-Mail bestätigen
+                  </h2>
+                  <p className="text-sm text-slate-400">
+                    Klicke auf den Bestätigungslink in der Firebase-E-Mail an{' '}
+                    <span className="text-slate-200">{email || profile.contact}</span>.
+                  </p>
+                </div>
+
+                <div className="px-3.5 py-3 rounded-xl bg-[#6366F1]/15 border border-[#8B9BFF]/35 text-xs text-slate-200 flex items-start gap-2.5 leading-relaxed">
+                  <Mail className="w-4 h-4 text-[#FBBF24] shrink-0 mt-0.5" />
+                  <span>
+                    {verificationStatus ||
+                      'Firebase hat dir einen Bestätigungslink gesendet. Bitte prüfe auch deinen Spam-Ordner.'}
+                  </span>
+                </div>
+
+                {error && <p className="text-xs text-rose-400 leading-relaxed">{error}</p>}
+
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleCheckFirebaseVerification}
+                  className="w-full min-h-[48px] rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] disabled:opacity-60 text-white font-semibold text-sm hover:brightness-110 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <RefreshCw className={`w-4 h-4 ${submitting ? 'animate-spin' : ''}`} />
+                  <span>{submitting ? 'Wird geprüft…' : 'Bestätigung prüfen & starten'}</span>
+                </button>
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={handleResendFirebaseVerification}
+                    className="text-xs text-[#8B9BFF] hover:underline cursor-pointer disabled:opacity-60"
+                  >
+                    E-Mail erneut senden
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onCompleteRegistration(false)}
+                    className="text-xs text-slate-300 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>Später bestätigen &amp; loschatten</span>
+                    <Sparkles className="w-3.5 h-3.5 text-[#FBBF24]" />
+                  </button>
+                </div>
+              </div>
             )}
           </div>
         )}

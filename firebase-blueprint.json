@@ -351,6 +351,33 @@
         }
       },
       "required": ["uid", "username", "email", "createdAt"]
+    },
+    "MailOutboxDoc": {
+      "title": "MailOutboxDoc",
+      "description": "Outgoing email queued in Firestore for the Firebase Trigger Email extension (firestore-send-email).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "to": {
+          "type": "array"
+        },
+        "replyTo": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "message": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "to", "message", "createdAt"]
     }
   },
   "firestore": {
@@ -361,6 +388,10 @@
     "/usernames/{username}": {
       "schema": { "$ref": "#/entities/UsernameLookupDoc" },
       "description": "Unique @username handle lookup for username+password authentication."
+    },
+    "/mail/{mailId}": {
+      "schema": { "$ref": "#/entities/MailOutboxDoc" },
+      "description": "Firebase Trigger Email outbox documents created by authenticated users."
     },
     "/users/{userId}/chats/{chatId}": {
       "schema": { "$ref": "#/entities/ChatThreadDoc" },

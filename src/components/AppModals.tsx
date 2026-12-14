@@ -31,11 +31,12 @@ import {
   importEncryptedBackup,
 } from '../utils/staryakUtils';
 import {
-  EmailServerStatus,
-  fetchEmailServerStatus,
-  postEmailApi,
-  reconnectEmailServer,
-} from '../utils/emailClient';
+  buildMailtoHref,
+  queueFirebaseTriggerEmail,
+  reloadAndCheckEmailVerified,
+  sendFirebasePasswordReset,
+  sendFirebaseVerificationEmail,
+} from '../services/firebaseEmail';
 
 // 1. SECRET VAULT MODAL (PIN-protected Geheim-Chat-Ordner)
 interface SecretVaultModalProps {
@@ -671,30 +672,27 @@ export const QRCodeModal: React.FC<QRCodeModalProps> = ({
     if (!trimmed || sendingInvite) return;
     setSendingInvite(true);
     setInviteFeedback(null);
+    const subject = `${profile.name || 'Jemand'} lädt dich zu StarYak Chat ein`;
+    const bodyText = `${profile.name || 'Jemand'} möchte direkt mit dir auf StarYak Chat schreiben.\n\nChat öffnen: ${inviteLink}`;
     try {
-      const { ok, data } = await postEmailApi<{ sent?: boolean; error?: string }>(
-        '/api/email/invite',
-        {
-          toEmail: trimmed,
-          senderName: profile.name || 'StarYak Nutzer',
-          senderEmail: profile.contact.includes('@') ? profile.contact : undefined,
-          inviteUrl: inviteLink,
-        }
-      );
-      if (!ok || !data?.sent) {
-        setInviteFeedback({
-          ok: false,
-          msg: data?.error || 'Einladung konnte nicht gesendet werden.',
-        });
-      } else {
-        setInviteFeedback({
-          ok: true,
-          msg: `Einladung per Resend an ${trimmed} gesendet!`,
-        });
-        setInviteEmail('');
-      }
-    } catch {
-      setInviteFeedback({ ok: false, msg: 'Verbindung zum Mail-Dienst fehlgeschlagen.' });
+      await queueFirebaseTriggerEmail({
+        toEmail: trimmed,
+        subject,
+        bodyText,
+        senderName: profile.name || 'StarYak Nutzer',
+        replyTo: profile.contact.includes('@') ? profile.contact : undefined,
+        inviteUrl: inviteLink,
+      });
+      setInviteFeedback({
+        ok: true,
+        msg: `Einladung an ${trimmed} in Firebase E-Mail-Ausgang gespeichert.`,
+      });
+      setInviteEmail('');
+    } catch (err) {
+      setInviteFeedback({
+        ok: false,
+        msg: err instanceof Error ? err.message : 'Einladung konnte nicht gespeichert werden.',
+      });
     } finally {
       setSendingInvite(false);
     }
@@ -775,7 +773,7 @@ export const QRCodeModal: React.FC<QRCodeModalProps> = ({
           >
             <label className="text-[11px] font-medium text-slate-300 flex items-center gap-1.5">
               <Mail className="w-3.5 h-3.5 text-[#FBBF24]" />
-              <span>Freund per E-Mail einladen (Resend)</span>
+              <span>Freund per Firebase E-Mail einladen</span>
             </label>
             <div className="flex gap-1.5">
               <input
@@ -795,6 +793,18 @@ export const QRCodeModal: React.FC<QRCodeModalProps> = ({
                 <span>{sendingInvite ? '…' : 'Senden'}</span>
               </button>
             </div>
+            {inviteEmail.trim().includes('@') && (
+              <a
+                href={buildMailtoHref(
+                  inviteEmail.trim(),
+                  `${profile.name || 'Jemand'} lädt dich zu StarYak Chat ein`,
+                  `Hallo,\n\nich möchte mit dir auf StarYak Chat schreiben:\n${inviteLink}`
+                )}
+                className="inline-block text-[11px] text-[#8B9BFF] hover:underline"
+              >
+                Oder direkt in deiner Mail-App öffnen
+              </a>
+            )}
             {inviteFeedback && (
               <p
                 className={`text-[11px] ${
@@ -836,86 +846,76 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [pin, setPin] = useState(store.profile.secretPin);
   const [backupPass, setBackupPass] = useState('');
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [resendStatus, setResendStatus] = useState<EmailServerStatus | null>(null);
-  const [checkingMailServer, setCheckingMailServer] = useState(true);
-  const [testEmail, setTestEmail] = useState(
-    store.profile.contact.includes('@') ? store.profile.contact : cloudUser?.email || ''
-  );
-  const [sendingTestMail, setSendingTestMail] = useState(false);
+  const [emailVerified, setEmailVerified] = useState<boolean>(false);
+  const [checkingMailStatus, setCheckingMailStatus] = useState(false);
+  const [sendingFirebaseMail, setSendingFirebaseMail] = useState(false);
   const importRef = useRef<HTMLInputElement | null>(null);
 
-  const checkMailConnection = async (isManualReconnect = false) => {
-    setCheckingMailServer(true);
+  const checkFirebaseMailStatus = async (showFeedback = false) => {
+    if (!cloudUser) return;
+    setCheckingMailStatus(true);
     try {
-      const status = isManualReconnect
-        ? await reconnectEmailServer()
-        : await fetchEmailServerStatus(true);
-      setResendStatus(status);
-      if (isManualReconnect) {
-        if (status.connected && status.reachable) {
-          setStatusMsg({
-            ok: true,
-            text: `Verbindung zum Mail-Server aktiv (${status.fromEmail}).`,
-          });
-        } else {
-          setStatusMsg({
-            ok: false,
-            text: status.error || 'Mail-Server antwortet aktuell nicht.',
-          });
-        }
-      }
-    } catch (err) {
-      setResendStatus(null);
-      if (isManualReconnect) {
+      const res = await reloadAndCheckEmailVerified();
+      setEmailVerified(res.emailVerified);
+      if (showFeedback) {
         setStatusMsg({
-          ok: false,
-          text:
-            err instanceof Error
-              ? err.message
-              : 'Verbindung zum E-Mail-Server fehlgeschlagen.',
+          ok: res.emailVerified,
+          text: res.emailVerified
+            ? 'Deine E-Mail-Adresse ist über Firebase bestätigt.'
+            : 'E-Mail noch nicht bestätigt. Bitte öffne den Link aus der Firebase-Mail.',
         });
       }
+    } catch {
+      if (showFeedback) {
+        setStatusMsg({ ok: false, text: 'Firebase E-Mail-Status konnte nicht geprüft werden.' });
+      }
     } finally {
-      setCheckingMailServer(false);
+      setCheckingMailStatus(false);
     }
   };
 
   useEffect(() => {
-    checkMailConnection(false);
-  }, []);
+    checkFirebaseMailStatus(false);
+  }, [cloudUser?.uid]);
 
-  const handleSendTestEmail = async () => {
-    if (!testEmail.trim() || sendingTestMail) return;
-    setSendingTestMail(true);
+  const handleSendFirebaseVerification = async () => {
+    if (sendingFirebaseMail) return;
+    setSendingFirebaseMail(true);
     setStatusMsg(null);
     try {
-      const { ok, data } = await postEmailApi<{ sent?: boolean; error?: string }>(
-        '/api/email/send',
-        {
-          toEmail: testEmail.trim(),
-          subject: 'StarYak Chat – Resend E-Mail-Test erfolgreich',
-          bodyText: `Hallo ${store.profile.name || 'StarYak-Nutzer'},\n\ndeine Resend E-Mail-Anbindung in StarYak Chat funktioniert einwandfrei!`,
-          senderName: store.profile.name || 'StarYak Chat',
-        }
-      );
-      if (!ok || !data?.sent) {
-        setStatusMsg({
-          ok: false,
-          text: data?.error || 'Test-E-Mail fehlgeschlagen.',
-        });
-      } else {
-        setStatusMsg({
-          ok: true,
-          text: `Test-E-Mail erfolgreich an ${testEmail.trim()} gesendet!`,
-        });
-      }
-    } catch {
+      await sendFirebaseVerificationEmail();
+      setStatusMsg({
+        ok: true,
+        text: `Firebase-Bestätigungs-E-Mail an ${cloudUser?.email || store.profile.contact} gesendet!`,
+      });
+    } catch (err) {
       setStatusMsg({
         ok: false,
-        text: 'Verbindung zum E-Mail-Server fehlgeschlagen. Bitte klicke auf „Neu verbinden“.',
+        text: err instanceof Error ? err.message : 'Bestätigungs-E-Mail fehlgeschlagen.',
       });
     } finally {
-      setSendingTestMail(false);
+      setSendingFirebaseMail(false);
+    }
+  };
+
+  const handleSendFirebasePasswordReset = async () => {
+    const target = cloudUser?.email || store.profile.contact;
+    if (!target || sendingFirebaseMail) return;
+    setSendingFirebaseMail(true);
+    setStatusMsg(null);
+    try {
+      const sentTo = await sendFirebasePasswordReset(target);
+      setStatusMsg({
+        ok: true,
+        text: `Firebase-Passwort-Reset-E-Mail an ${sentTo} gesendet!`,
+      });
+    } catch (err) {
+      setStatusMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Passwort-Reset-E-Mail fehlgeschlagen.',
+      });
+    } finally {
+      setSendingFirebaseMail(false);
     }
   };
 
@@ -1080,76 +1080,71 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
         </div>
 
-        {/* Resend Email Integration */}
+        {/* Firebase Email Integration */}
         <div className="p-4 rounded-2xl bg-[#0B0E17] border border-white/10 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <p className="text-sm font-semibold text-white flex items-center gap-2">
               <Mail className="w-4 h-4 text-[#FBBF24]" />
-              <span>E-Mail-Versand (Resend)</span>
+              <span>Firebase E-Mail</span>
             </p>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={checkingMailServer}
-                onClick={() => checkMailConnection(true)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#131726] border border-white/12 hover:border-[#8B9BFF] text-[11px] text-slate-200 cursor-pointer disabled:opacity-50"
-                title="Verbindung zum Mail-Server erneut prüfen"
-              >
-                <RefreshCw
-                  className={`w-3 h-3 text-[#8B9BFF] ${checkingMailServer ? 'animate-spin' : ''}`}
-                />
-                <span>{checkingMailServer ? 'Prüft…' : 'Neu verbinden'}</span>
-              </button>
+              {cloudUser && (
+                <button
+                  type="button"
+                  disabled={checkingMailStatus}
+                  onClick={() => checkFirebaseMailStatus(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#131726] border border-white/12 hover:border-[#8B9BFF] text-[11px] text-slate-200 cursor-pointer disabled:opacity-50"
+                  title="Verifizierungsstatus neu laden"
+                >
+                  <RefreshCw
+                    className={`w-3 h-3 text-[#8B9BFF] ${checkingMailStatus ? 'animate-spin' : ''}`}
+                  />
+                  <span>Status prüfen</span>
+                </button>
+              )}
               <span
                 className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
-                  checkingMailServer
+                  !cloudUser
                     ? 'bg-slate-500/15 text-slate-300 border border-white/10'
-                    : resendStatus?.connected && resendStatus?.reachable
+                    : emailVerified
                     ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/30'
-                    : 'bg-rose-500/15 text-rose-300 border border-rose-400/30'
+                    : 'bg-amber-500/15 text-amber-300 border border-amber-400/30'
                 }`}
               >
-                {checkingMailServer
-                  ? 'Prüfe…'
-                  : resendStatus === null
-                  ? 'Getrennt'
-                  : !resendStatus.connected
-                  ? 'Schlüssel fehlt'
-                  : resendStatus.reachable
-                  ? 'Verbunden'
-                  : 'Nicht erreichbar'}
+                {!cloudUser ? 'Nicht angemeldet' : emailVerified ? 'Bestätigt' : 'Unbestätigt'}
               </span>
             </div>
           </div>
+
           <p className="text-xs text-slate-400">
-            Absender:{' '}
-            <span className="text-slate-300">
-              {resendStatus?.fromEmail || 'no-reply@staryak.chat'}
+            E-Mail:{' '}
+            <span className="text-slate-200">
+              {cloudUser?.email || store.profile.contact || 'Keine hinterlegt'}
             </span>
-            {resendStatus?.domainVerified === true && (
-              <span className="ml-2 text-emerald-400">· Domain verifiziert</span>
-            )}
           </p>
-          {resendStatus?.error && (
-            <p className="text-[11px] text-rose-400">{resendStatus.error}</p>
+
+          {cloudUser && (
+            <div className="flex flex-wrap gap-2 pt-0.5">
+              {!emailVerified && (
+                <button
+                  type="button"
+                  disabled={sendingFirebaseMail}
+                  onClick={handleSendFirebaseVerification}
+                  className="px-3.5 py-2 rounded-xl bg-[#131726] border border-white/12 hover:border-[#FBBF24] disabled:opacity-50 text-xs text-white font-medium cursor-pointer"
+                >
+                  {sendingFirebaseMail ? 'Sendet…' : 'Bestätigungs-E-Mail senden'}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={sendingFirebaseMail}
+                onClick={handleSendFirebasePasswordReset}
+                className="px-3.5 py-2 rounded-xl bg-[#131726] border border-white/12 hover:border-[#8B9BFF] disabled:opacity-50 text-xs text-white font-medium cursor-pointer"
+              >
+                Passwort-Reset-E-Mail senden
+              </button>
+            </div>
           )}
-          <div className="flex gap-2">
-            <input
-              type="email"
-              value={testEmail}
-              onChange={(e) => setTestEmail(e.target.value)}
-              placeholder="empfaenger@domain.de"
-              className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#131726] border border-white/12 text-xs text-white placeholder:text-slate-500 focus:outline-none"
-            />
-            <button
-              type="button"
-              disabled={!testEmail.trim() || sendingTestMail}
-              onClick={handleSendTestEmail}
-              className="px-3.5 py-2 rounded-xl bg-[#131726] border border-white/12 hover:border-[#FBBF24] disabled:opacity-50 text-xs text-white font-medium cursor-pointer shrink-0"
-            >
-              {sendingTestMail ? 'Sendet…' : 'Test-Mail'}
-            </button>
-          </div>
         </div>
 
         {/* Encrypted JSON Backup */}

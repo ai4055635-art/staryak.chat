@@ -48,7 +48,10 @@ import {
   formatTimeNow,
   formatVoiceDuration,
 } from '../utils/staryakUtils';
-import { postEmailApi } from '../utils/emailClient';
+import {
+  buildMailtoHref,
+  queueFirebaseTriggerEmail,
+} from '../services/firebaseEmail';
 
 interface ChatViewProps {
   chat: ChatThread;
@@ -752,37 +755,34 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
   };
 
-  const handleSendViaResend = async (e: React.FormEvent) => {
+  const handleSendViaFirebaseEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!emailTo.trim() || emailSending) return;
     setEmailSending(true);
     try {
-      const { ok, data } = await postEmailApi<{ sent?: boolean; error?: string }>(
-        '/api/email/send',
-        {
-          toEmail: emailTo.trim(),
-          subject: emailSubject.trim(),
-          bodyText: emailBody.trim(),
-          senderName: profile.name || 'StarYak Nutzer',
-          senderEmail: profile.contact.includes('@') ? profile.contact : undefined,
-          eventDetails:
-            emailModalMsg?.type === 'event' && emailModalMsg.event
-              ? {
-                  title: emailModalMsg.event.title,
-                  dateDisplay: emailModalMsg.event.displayDate,
-                  location: emailModalMsg.event.location,
-                }
-              : undefined,
-        }
+      await queueFirebaseTriggerEmail({
+        toEmail: emailTo.trim(),
+        subject: emailSubject.trim(),
+        bodyText: emailBody.trim(),
+        senderName: profile.name || 'StarYak Nutzer',
+        replyTo: profile.contact.includes('@') ? profile.contact : undefined,
+        eventDetails:
+          emailModalMsg?.type === 'event' && emailModalMsg.event
+            ? {
+                title: emailModalMsg.event.title,
+                dateDisplay: emailModalMsg.event.displayDate,
+                location: emailModalMsg.event.location,
+              }
+            : undefined,
+      });
+      onNotify(`E-Mail für ${emailTo.trim()} in Firebase E-Mail-Ausgang gespeichert.`);
+      setEmailModalMsg(null);
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : 'E-Mail konnte nicht über Firebase gespeichert werden.'
       );
-      if (!ok || !data?.sent) {
-        onNotify(data?.error || 'E-Mail konnte nicht über Resend gesendet werden.');
-      } else {
-        onNotify(`E-Mail per Resend an ${emailTo.trim()} gesendet.`);
-        setEmailModalMsg(null);
-      }
-    } catch {
-      onNotify('Verbindung zum E-Mail-Dienst fehlgeschlagen.');
     } finally {
       setEmailSending(false);
     }
@@ -1375,7 +1375,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               type="button"
                               onClick={() => openEmailForMessage(msg)}
                               className="inline-flex items-center gap-1 text-[11px] text-[#8B9BFF] hover:underline cursor-pointer"
-                              title="Einladung per E-Mail (Resend) senden"
+                              title="Einladung per E-Mail senden"
                             >
                               <Mail className="w-3 h-3" />
                               <span>E-Mail</span>
@@ -1562,7 +1562,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   <button
                     type="button"
                     onClick={() => openEmailForMessage(msg)}
-                    title="Per E-Mail (Resend) senden"
+                    title="Per E-Mail senden"
                     className="p-1 rounded-lg bg-[#131726] border border-white/10 text-slate-300 hover:text-[#8B9BFF] cursor-pointer"
                   >
                     <Mail className="w-3.5 h-3.5" />
@@ -2145,14 +2145,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </div>
         </div>
       )}
-      {/* Resend Email Composer Modal */}
+      {/* Firebase Email Composer Modal */}
       {emailModalMsg && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-[#131726] border border-white/12 rounded-3xl p-5 shadow-2xl">
             <div className="flex items-center justify-between mb-4">
               <h3 className="font-display font-bold text-base text-white flex items-center gap-2">
                 <Mail className="w-4 h-4 text-[#FBBF24]" />
-                <span>Per E-Mail senden (Resend)</span>
+                <span>Per Firebase E-Mail senden</span>
               </h3>
               <button
                 type="button"
@@ -2163,7 +2163,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSendViaResend} className="space-y-3">
+            <form onSubmit={handleSendViaFirebaseEmail} className="space-y-3">
               <div>
                 <label className="block text-xs text-slate-300 mb-1">Empfänger-E-Mail</label>
                 <input
@@ -2201,8 +2201,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 disabled={emailSending}
                 className="w-full py-2.5 rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] disabled:opacity-60 text-white font-semibold text-sm cursor-pointer"
               >
-                {emailSending ? 'Wird via Resend gesendet…' : 'E-Mail senden'}
+                {emailSending ? 'Wird in Firebase gespeichert…' : 'Per Firebase E-Mail senden'}
               </button>
+              {emailTo.trim().includes('@') && (
+                <a
+                  href={buildMailtoHref(emailTo.trim(), emailSubject.trim(), emailBody.trim())}
+                  className="block text-center text-xs text-[#8B9BFF] hover:underline pt-1"
+                >
+                  Direkt in eigener E-Mail-App öffnen
+                </a>
+              )}
             </form>
           </div>
         </div>

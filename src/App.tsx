@@ -42,6 +42,10 @@ import {
   updateMessageInFirestore,
   updateUsernameInFirestore,
 } from './services/firestoreSync';
+import {
+  sendFirebasePasswordReset,
+  sendFirebaseVerificationEmail,
+} from './services/firebaseEmail';
 import { LandingOnboarding, RegisterAccountPayload } from './components/LandingOnboarding';
 import { ChatSidebar } from './components/ChatSidebar';
 import { ChatView } from './components/ChatView';
@@ -87,6 +91,7 @@ export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
+  const [awaitingEmailVerification, setAwaitingEmailVerification] = useState(false);
 
   // Modals
   const [showNewChat, setShowNewChat] = useState(false);
@@ -247,7 +252,7 @@ export default function App() {
 
   const handlePasswordRegister = async (
     payload: RegisterAccountPayload
-  ): Promise<string | null> => {
+  ): Promise<{ error: string | null; verificationSent: boolean }> => {
     setAuthLoading(true);
     skipNextAuthHydrateRef.current = true;
     try {
@@ -276,24 +281,55 @@ export default function App() {
       await saveProfileToFirestore(cred.user.uid, newProfile);
       await claimUsernameInFirestore(cred.user.uid, payload.username, payload.email);
 
+      let verificationSent = false;
+      try {
+        await sendFirebaseVerificationEmail();
+        verificationSent = true;
+      } catch {
+        verificationSent = false;
+      }
+
       setStore({
-        profile: newProfile,
+        profile: { ...newProfile, onboarded: false },
         chats: [],
         yakiMessages: [],
       });
-      notify(`Willkommen bei StarYak, @${newProfile.username}!`);
-      return null;
+      setAwaitingEmailVerification(true);
+      return { error: null, verificationSent };
     } catch (err) {
       skipNextAuthHydrateRef.current = false;
-      return mapFirebaseAuthError(err);
+      return { error: mapFirebaseAuthError(err), verificationSent: false };
     } finally {
       setAuthLoading(false);
+    }
+  };
+
+  const handleCompleteOnboarding = (verified = false) => {
+    setAwaitingEmailVerification(false);
+    setStore((prev) => ({
+      ...prev,
+      profile: { ...prev.profile, onboarded: true },
+    }));
+    notify(
+      verified
+        ? `E-Mail bestätigt! Willkommen bei StarYak, @${storeRef.current.profile.username}!`
+        : `Willkommen bei StarYak, @${storeRef.current.profile.username}!`
+    );
+  };
+
+  const handlePasswordReset = async (identifier: string): Promise<{ email?: string; error?: string }> => {
+    try {
+      const targetEmail = await sendFirebasePasswordReset(identifier);
+      return { email: targetEmail };
+    } catch (err) {
+      return { error: mapFirebaseAuthError(err) };
     }
   };
 
   const handleSignOut = async () => {
     await signOut(auth);
     clearStore();
+    setAwaitingEmailVerification(false);
     setStore(INITIAL_STORE);
     setActiveChatId(null);
     setYakiOpen(false);
@@ -550,13 +586,16 @@ export default function App() {
     notify(`„${params.name}“ erstellt.`);
   };
 
-  if (!store.profile.onboarded) {
+  if (!store.profile.onboarded || awaitingEmailVerification) {
     return (
       <LandingOnboarding
         profile={store.profile}
         authLoading={authLoading}
+        awaitingEmailVerification={awaitingEmailVerification}
         onPasswordLogin={handlePasswordLogin}
         onPasswordRegister={handlePasswordRegister}
+        onCompleteRegistration={handleCompleteOnboarding}
+        onPasswordReset={handlePasswordReset}
       />
     );
   }
