@@ -1,0 +1,850 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+  updateProfile as updateFirebaseProfile,
+  User,
+} from 'firebase/auth';
+import { Sparkles, Lock, MessageSquarePlus } from 'lucide-react';
+import {
+  ChatMessage,
+  ChatThread,
+  FolderName,
+  StarYakStore,
+  UserProfile,
+  WorkspaceMode,
+  YakiMessage,
+} from './types';
+import { INITIAL_STORE } from './data/initialData';
+import {
+  clearStore,
+  formatTimeNow,
+  formatVoiceDuration,
+  loadStore,
+  saveStore,
+} from './utils/staryakUtils';
+import { auth } from './firebase';
+import {
+  addMessageToFirestore,
+  addYakiMessageToFirestore,
+  claimUsernameInFirestore,
+  clearAllUserDataInFirestore,
+  clearYakiMessagesInFirestore,
+  createChatInFirestore,
+  isValidUsernameFormat,
+  loadUserStoreFromFirestore,
+  normalizeUsername,
+  resolveEmailForUsername,
+  saveProfileToFirestore,
+  updateChatInFirestore,
+  updateMessageInFirestore,
+  updateUsernameInFirestore,
+} from './services/firestoreSync';
+import { LandingOnboarding, RegisterAccountPayload } from './components/LandingOnboarding';
+import { ChatSidebar } from './components/ChatSidebar';
+import { ChatView } from './components/ChatView';
+import { YakiView } from './components/YakiView';
+import {
+  CallModal,
+  NewChatModal,
+  QRCodeModal,
+  SecretVaultModal,
+  SettingsModal,
+} from './components/AppModals';
+
+function mapFirebaseAuthError(err: unknown): string {
+  const code = (err as { code?: string })?.code || '';
+  if (code === 'auth/operation-not-allowed') {
+    return 'E-Mail/Passwort-Anmeldung ist in der Firebase-Konsole noch nicht aktiviert (Authentication → Sign-in method → E-Mail/Passwort aktivieren).';
+  }
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
+    return 'E-Mail / @benutzername oder Passwort ist nicht korrekt.';
+  }
+  if (code === 'auth/email-already-in-use') {
+    return 'Diese E-Mail-Adresse ist bereits registriert. Bitte melde dich stattdessen an.';
+  }
+  if (code === 'auth/weak-password') {
+    return 'Das Passwort muss mindestens 6 Zeichen lang sein.';
+  }
+  if (code === 'auth/too-many-requests') {
+    return 'Zu viele Versuche. Bitte warte kurz und versuche es erneut.';
+  }
+  return err instanceof Error ? err.message : 'Anmeldung fehlgeschlagen.';
+}
+
+export default function App() {
+  const [store, setStore] = useState<StarYakStore>(() => loadStore());
+  const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  const [yakiOpen, setYakiOpen] = useState(false);
+
+  // Firebase Auth & Cloud Sync state
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+
+  // Modals
+  const [showNewChat, setShowNewChat] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showQR, setShowQR] = useState(false);
+  const [showVault, setShowVault] = useState(false);
+  const [activeCall, setActiveCall] = useState<{
+    chatId: string;
+    mode: 'audio' | 'video';
+  } | null>(null);
+
+  const [toast, setToast] = useState<string | null>(null);
+  const [pendingInvite, setPendingInvite] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const inv = params.get('invite')?.trim();
+    return inv || null;
+  });
+
+  const channelRef = useRef<BroadcastChannel | null>(null);
+  const applyingRemoteRef = useRef(false);
+  const skipNextAuthHydrateRef = useRef(false);
+  const storeRef = useRef(store);
+  storeRef.current = store;
+
+  const notify = (text: string) => {
+    setToast(text);
+    window.setTimeout(() => {
+      setToast((prev) => (prev === text ? null : prev));
+    }, 3200);
+  };
+
+  // Subscribe to Firebase Auth & hydrate from Cloud Firestore
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      setAuthReady(true);
+
+      if (!user) {
+        return;
+      }
+
+      if (skipNextAuthHydrateRef.current) {
+        skipNextAuthHydrateRef.current = false;
+        return;
+      }
+
+      try {
+        const cloudStore = await loadUserStoreFromFirestore(user.uid);
+        if (cloudStore && (cloudStore.profile.onboarded || cloudStore.chats.length > 0)) {
+          setStore(cloudStore);
+        } else {
+          const local = storeRef.current;
+          if (local.profile.onboarded) {
+            await saveProfileToFirestore(user.uid, local.profile);
+            for (const chat of local.chats) {
+              await createChatInFirestore(user.uid, local.profile, chat);
+              for (const msg of chat.messages) {
+                await addMessageToFirestore(user.uid, chat, msg);
+              }
+            }
+            for (const ym of local.yakiMessages) {
+              await addYakiMessageToFirestore(user.uid, local.profile, ym);
+            }
+          }
+        }
+      } catch (err) {
+        console.error('Firestore Sync Fehler:', err);
+        notify('Cloud-Daten konnten gerade nicht geladen werden.');
+      }
+    });
+
+    return unsubscribe;
+  }, []);
+
+  // Multi-tab real-time sync via BroadcastChannel + storage event
+  useEffect(() => {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel('staryak_sync');
+      channelRef.current = ch;
+      ch.onmessage = (ev: MessageEvent<{ type?: string; store?: StarYakStore }>) => {
+        if (ev.data?.type === 'SYNC_STORE' && ev.data.store) {
+          applyingRemoteRef.current = true;
+          setStore(ev.data.store);
+        }
+      };
+    }
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'staryak_chat_store_v2' && e.newValue) {
+        try {
+          const next = JSON.parse(e.newValue) as StarYakStore;
+          if (next && Array.isArray(next.chats) && next.profile) {
+            applyingRemoteRef.current = true;
+            setStore(next);
+          }
+        } catch {
+          // Ignore malformed storage payload
+        }
+      }
+    };
+    window.addEventListener('storage', onStorage);
+
+    return () => {
+      channelRef.current?.close();
+      channelRef.current = null;
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  useEffect(() => {
+    saveStore(store);
+    if (applyingRemoteRef.current) {
+      applyingRemoteRef.current = false;
+      return;
+    }
+    channelRef.current?.postMessage({ type: 'SYNC_STORE', store });
+  }, [store]);
+
+  const handlePasswordLogin = async (
+    identifier: string,
+    password: string
+  ): Promise<string | null> => {
+    setAuthLoading(true);
+    try {
+      const trimmed = identifier.trim();
+      const looksLikeEmail = !trimmed.startsWith('@') && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+
+      let loginEmail = trimmed.toLowerCase();
+      if (!looksLikeEmail) {
+        const cleanHandle = normalizeUsername(trimmed);
+        if (!isValidUsernameFormat(cleanHandle)) {
+          return 'Bitte gib eine gültige E-Mail-Adresse oder einen @benutzernamen ein.';
+        }
+        const resolved = await resolveEmailForUsername(cleanHandle);
+        if (!resolved) {
+          return `Kein Konto mit @${cleanHandle} gefunden.`;
+        }
+        loginEmail = resolved;
+      }
+
+      const cred = await signInWithEmailAndPassword(auth, loginEmail, password);
+      const cloudStore = await loadUserStoreFromFirestore(cred.user.uid);
+      if (cloudStore) {
+        setStore({
+          ...cloudStore,
+          profile: { ...cloudStore.profile, onboarded: true },
+        });
+      }
+      notify(`Willkommen zurück${cloudStore?.profile.name ? `, ${cloudStore.profile.name}` : ''}!`);
+      return null;
+    } catch (err) {
+      return mapFirebaseAuthError(err);
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handlePasswordRegister = async (
+    payload: RegisterAccountPayload
+  ): Promise<string | null> => {
+    setAuthLoading(true);
+    skipNextAuthHydrateRef.current = true;
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, payload.email, payload.password);
+      await updateFirebaseProfile(cred.user, { displayName: payload.name }).catch(() => {});
+
+      const initials = payload.name
+        .split(' ')
+        .map((p) => p[0])
+        .join('')
+        .toUpperCase()
+        .slice(0, 2);
+
+      const newProfile: UserProfile = {
+        ...storeRef.current.profile,
+        name: payload.name,
+        username: normalizeUsername(payload.username),
+        contact: payload.email,
+        avatarInitials: initials || 'SY',
+        avatarColor: payload.avatarColor,
+        avatarEmoji: payload.avatarEmoji,
+        secretPin: payload.secretPin,
+        onboarded: true,
+      };
+
+      await saveProfileToFirestore(cred.user.uid, newProfile);
+      await claimUsernameInFirestore(cred.user.uid, payload.username, payload.email);
+
+      setStore({
+        profile: newProfile,
+        chats: [],
+        yakiMessages: [],
+      });
+      notify(`Willkommen bei StarYak, @${newProfile.username}!`);
+      return null;
+    } catch (err) {
+      skipNextAuthHydrateRef.current = false;
+      return mapFirebaseAuthError(err);
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+    clearStore();
+    setStore(INITIAL_STORE);
+    setActiveChatId(null);
+    setYakiOpen(false);
+    setShowSettings(false);
+    notify('Erfolgreich abgemeldet.');
+  };
+
+  // Handle ?invite=Name links once onboarded
+  useEffect(() => {
+    if (!store.profile.onboarded || !pendingInvite) return;
+    const cleanName = pendingInvite.trim();
+    setPendingInvite(null);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('invite');
+      window.history.replaceState({}, '', url.toString());
+    }
+    if (!cleanName) return;
+
+    const existing = store.chats.find(
+      (c) => c.name.toLowerCase() === cleanName.toLowerCase()
+    );
+    if (existing) {
+      setYakiOpen(false);
+      setActiveChatId(existing.id);
+      return;
+    }
+
+    const colors = ['#4F5BD5', '#3E476E', '#5C3B4D', '#2E564F', '#4C3F6E', '#364A63'];
+    const color = colors[cleanName.length % colors.length];
+    const initials = cleanName
+      .replace(/^@/, '')
+      .split(' ')
+      .map((w) => w[0])
+      .join('')
+      .toUpperCase()
+      .slice(0, 2);
+
+    const invitedChat: ChatThread = {
+      id: `chat-${Date.now()}`,
+      name: cleanName,
+      initials: initials || 'SY',
+      avatarColor: color,
+      isGroup: false,
+      isChannel: false,
+      isStarred: false,
+      isMuted: false,
+      isArchived: false,
+      isLocked: false,
+      folder: 'Privat',
+      unreadCount: 0,
+      lastPreview: 'Über Einladungslink verbunden',
+      lastTime: formatTimeNow(),
+      lastTimestamp: Date.now(),
+      statusText: 'Online',
+      accentColor: 'indigo',
+      disappearingTimer: 'off',
+      participants: ['Ich', cleanName],
+      messages: [],
+    };
+    setStore((prev) => ({ ...prev, chats: [invitedChat, ...prev.chats] }));
+    if (authReady && firebaseUser) {
+      createChatInFirestore(firebaseUser.uid, store.profile, invitedChat).catch(() => {});
+    }
+    setYakiOpen(false);
+    setActiveChatId(invitedChat.id);
+    notify(`Mit „${cleanName}“ über Einladungslink verbunden.`);
+  }, [store.profile.onboarded, pendingInvite, store.chats, authReady, firebaseUser, store.profile]);
+
+  // On desktop viewports, pre-select first unlocked chat when entering app
+  useEffect(() => {
+    if (
+      store.profile.onboarded &&
+      !activeChatId &&
+      !yakiOpen &&
+      typeof window !== 'undefined' &&
+      window.innerWidth >= 768
+    ) {
+      const first = store.chats.find((c) => !c.isLocked && !c.isArchived);
+      if (first) setActiveChatId(first.id);
+    }
+  }, [store.profile.onboarded, activeChatId, yakiOpen, store.chats]);
+
+  const activeChat = useMemo(
+    () => store.chats.find((c) => c.id === activeChatId) || null,
+    [store.chats, activeChatId]
+  );
+
+  const callChat = useMemo(
+    () => (activeCall ? store.chats.find((c) => c.id === activeCall.chatId) || null : null),
+    [store.chats, activeCall]
+  );
+
+  const updateProfile = (updates: Partial<UserProfile>) => {
+    const oldUsername = storeRef.current.profile.username;
+    const nextProfile = { ...storeRef.current.profile, ...updates };
+    setStore((prev) => ({
+      ...prev,
+      profile: { ...prev.profile, ...updates },
+    }));
+    if (authReady && firebaseUser) {
+      const runSync = async () => {
+        if (
+          updates.username &&
+          normalizeUsername(updates.username) !== normalizeUsername(oldUsername)
+        ) {
+          await updateUsernameInFirestore(
+            firebaseUser.uid,
+            oldUsername,
+            updates.username,
+            nextProfile.contact || firebaseUser.email || ''
+          );
+        }
+        await saveProfileToFirestore(firebaseUser.uid, nextProfile);
+      };
+      runSync().catch((err) => {
+        notify(err instanceof Error ? err.message : 'Profil-Speicherung fehlgeschlagen.');
+      });
+    }
+  };
+
+  const updateChat = (chatId: string, updater: (c: ChatThread) => ChatThread) => {
+    const target = storeRef.current.chats.find((c) => c.id === chatId);
+    const updatedChat = target ? updater(target) : null;
+    setStore((prev) => ({
+      ...prev,
+      chats: prev.chats.map((c) => (c.id === chatId ? updater(c) : c)),
+    }));
+    if (updatedChat && authReady && firebaseUser) {
+      updateChatInFirestore(firebaseUser.uid, updatedChat).catch(() => {});
+    }
+  };
+
+  const handleSelectChat = (chatId: string) => {
+    setYakiOpen(false);
+    setActiveChatId(chatId);
+    updateChat(chatId, (c) => ({ ...c, unreadCount: 0 }));
+  };
+
+  const handleSendMessage = (chatId: string, msg: ChatMessage) => {
+    const target = storeRef.current.chats.find((c) => c.id === chatId);
+    const updatedChat: ChatThread | null = target
+      ? {
+          ...target,
+          messages: [...target.messages, msg],
+          lastPreview: msg.text,
+          lastTime: msg.time,
+          lastTimestamp: msg.timestamp,
+          unreadCount: 0,
+        }
+      : null;
+
+    setStore((prev) => ({
+      ...prev,
+      chats: prev.chats.map((c) =>
+        c.id === chatId
+          ? {
+              ...c,
+              messages: [...c.messages, msg],
+              lastPreview: msg.text,
+              lastTime: msg.time,
+              lastTimestamp: msg.timestamp,
+              unreadCount: 0,
+            }
+          : c
+      ),
+    }));
+
+    if (updatedChat && authReady && firebaseUser) {
+      addMessageToFirestore(firebaseUser.uid, updatedChat, msg).catch(() => {
+        notify('Nachricht konnte nicht in Firestore gespeichert werden.');
+      });
+    }
+  };
+
+  const handleUpdateMessage = (
+    chatId: string,
+    msgId: string,
+    updater: (m: ChatMessage) => ChatMessage
+  ) => {
+    const targetChat = storeRef.current.chats.find((c) => c.id === chatId);
+    const targetMsg = targetChat?.messages.find((m) => m.id === msgId);
+    const updatedMsg = targetMsg ? updater(targetMsg) : null;
+
+    setStore((prev) => ({
+      ...prev,
+      chats: prev.chats.map((c) =>
+        c.id === chatId
+          ? { ...c, messages: c.messages.map((m) => (m.id === msgId ? updater(m) : m)) }
+          : c
+      ),
+    }));
+
+    if (updatedMsg && authReady && firebaseUser) {
+      updateMessageInFirestore(firebaseUser.uid, chatId, updatedMsg).catch(() => {});
+    }
+  };
+
+  const handleCreateChat = (params: {
+    name: string;
+    isGroup: boolean;
+    isChannel: boolean;
+    folder: FolderName;
+    participants: string[];
+  }) => {
+    const colors = ['#4F5BD5', '#3E476E', '#5C3B4D', '#2E564F', '#4C3F6E', '#364A63'];
+    const color = colors[Math.floor(Math.random() * colors.length)];
+    const initials = params.name
+      .replace(/^@/, '')
+      .split(' ')
+      .map((w) => w[0])
+      .join('')
+      .toUpperCase()
+      .slice(0, 2);
+
+    const newChat: ChatThread = {
+      id: `chat-${Date.now()}`,
+      name: params.name,
+      initials: initials || 'SY',
+      avatarColor: color,
+      isGroup: params.isGroup,
+      isChannel: params.isChannel,
+      isStarred: false,
+      isMuted: false,
+      isArchived: false,
+      isLocked: false,
+      folder: params.folder,
+      unreadCount: 0,
+      lastPreview: 'Chat gestartet',
+      lastTime: formatTimeNow(),
+      lastTimestamp: Date.now(),
+      statusText: params.isGroup
+        ? params.participants.join(', ')
+        : params.isChannel
+        ? 'Kanal · 1 Abonnent'
+        : 'Online',
+      accentColor: 'indigo',
+      disappearingTimer: 'off',
+      participants: params.participants,
+      messages: [],
+    };
+
+    setStore((prev) => ({
+      ...prev,
+      chats: [newChat, ...prev.chats],
+    }));
+    if (authReady && firebaseUser) {
+      createChatInFirestore(firebaseUser.uid, storeRef.current.profile, newChat).catch(() => {
+        notify('Chat konnte nicht in Firestore gespeichert werden.');
+      });
+    }
+    setYakiOpen(false);
+    setActiveChatId(newChat.id);
+    notify(`„${params.name}“ erstellt.`);
+  };
+
+  if (!store.profile.onboarded) {
+    return (
+      <LandingOnboarding
+        profile={store.profile}
+        authLoading={authLoading}
+        onPasswordLogin={handlePasswordLogin}
+        onPasswordRegister={handlePasswordRegister}
+      />
+    );
+  }
+
+  const showSidebarOnMobile = !activeChatId && !yakiOpen;
+  const showDetailOnMobile = Boolean(activeChatId || yakiOpen);
+
+  return (
+    <div className="h-screen w-screen overflow-hidden bg-[#0B0E17] text-slate-100 flex relative">
+      {/* Left Column: Chat List */}
+      <div
+        className={`${
+          showSidebarOnMobile ? 'flex' : 'hidden md:flex'
+        } w-full md:w-auto h-full`}
+      >
+        <ChatSidebar
+          profile={store.profile}
+          chats={store.chats}
+          activeChatId={activeChatId}
+          yakiOpen={yakiOpen}
+          onSelectChat={handleSelectChat}
+          onOpenYaki={() => {
+            setYakiOpen(true);
+            setActiveChatId(null);
+          }}
+          onOpenNewChat={() => setShowNewChat(true)}
+          onOpenSettings={() => setShowSettings(true)}
+          onOpenQR={() => setShowQR(true)}
+          onOpenSecretVault={() => setShowVault(true)}
+          onBackToLanding={() => updateProfile({ onboarded: false })}
+          onToggleWorkspace={(mode: WorkspaceMode) => {
+            updateProfile({ workspace: mode });
+            notify(`Profil gewechselt zu: ${mode}`);
+          }}
+          onToggleGhostMode={() => {
+            const next = !store.profile.ghostMode;
+            updateProfile({ ghostMode: next });
+            notify(
+              next
+                ? 'Ghost-Modus aktiviert: Lesebestätigung & Status pausiert.'
+                : 'Ghost-Modus deaktiviert.'
+            );
+          }}
+          onToggleStar={(id) => {
+            const target = store.chats.find((c) => c.id === id);
+            updateChat(id, (c) => ({ ...c, isStarred: !c.isStarred }));
+            notify(
+              target?.isStarred
+                ? 'Stern entfernt.'
+                : `„${target?.name}“ als Stern-Chat oben angepinnt.`
+            );
+          }}
+          onToggleMute={(id) => {
+            const target = store.chats.find((c) => c.id === id);
+            updateChat(id, (c) => ({ ...c, isMuted: !c.isMuted }));
+            notify(
+              target?.isMuted ? 'Benachrichtigungen aktiviert.' : 'Chat stummgeschaltet.'
+            );
+          }}
+          onToggleArchive={(id) => {
+            const target = store.chats.find((c) => c.id === id);
+            updateChat(id, (c) => ({ ...c, isArchived: !c.isArchived }));
+            if (activeChatId === id) setActiveChatId(null);
+            notify(
+              target?.isArchived ? 'Aus dem Archiv geholt.' : 'Chat archiviert.'
+            );
+          }}
+          onMoveFolder={(id, folder) => {
+            updateChat(id, (c) => ({ ...c, folder }));
+            notify(`In Ordner „${folder}“ verschoben.`);
+          }}
+          onLockChat={(id) => {
+            updateChat(id, (c) => ({ ...c, isLocked: true }));
+            if (activeChatId === id) setActiveChatId(null);
+            notify('Chat in Geheim-Chat-Ordner (PIN) gesperrt.');
+          }}
+        />
+      </div>
+
+      {/* Right Column: Active Chat, Yaki AI, or Desktop Welcome Empty State */}
+      <main
+        className={`${
+          showDetailOnMobile ? 'flex' : 'hidden md:flex'
+        } flex-1 h-full min-w-0 starry-canvas`}
+      >
+        {yakiOpen ? (
+          <YakiView
+            messages={store.yakiMessages}
+            onBack={() => setYakiOpen(false)}
+            onAddMessage={(msg: YakiMessage) => {
+              setStore((prev) => ({
+                ...prev,
+                yakiMessages: [...prev.yakiMessages, msg],
+              }));
+              if (authReady && firebaseUser) {
+                addYakiMessageToFirestore(firebaseUser.uid, storeRef.current.profile, msg).catch(
+                  () => {}
+                );
+              }
+            }}
+            onClearHistory={() => {
+              setStore((prev) => ({ ...prev, yakiMessages: [] }));
+              if (authReady && firebaseUser) {
+                clearYakiMessagesInFirestore(firebaseUser.uid).catch(() => {});
+              }
+            }}
+          />
+        ) : activeChat ? (
+          <ChatView
+            chat={activeChat}
+            profile={store.profile}
+            onBack={() => setActiveChatId(null)}
+            onSendMessage={handleSendMessage}
+            onUpdateMessage={handleUpdateMessage}
+            onUpdateChat={updateChat}
+            onToggleGhostMode={() => {
+              const next = !store.profile.ghostMode;
+              updateProfile({ ghostMode: next });
+              notify(
+                next ? 'Ghost-Modus aktiviert.' : 'Ghost-Modus deaktiviert.'
+              );
+            }}
+            onStartCall={(mode) =>
+              setActiveCall({ chatId: activeChat.id, mode })
+            }
+            onNotify={notify}
+          />
+        ) : (
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
+            <img
+              src="/staryak-logo.png"
+              alt="StarYak"
+              className="w-24 h-24 object-contain mb-5 opacity-95"
+            />
+            <h2 className="font-display text-2xl font-bold text-white mb-2">
+              Star<span className="text-[#8B9BFF]">Yak</span> Chat
+            </h2>
+            <p className="text-sm text-slate-400 max-w-sm mb-6">
+              Wähle links eine Unterhaltung aus, starte einen neuen Chat oder frag deinen KI-Assistenten Yaki.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => setYakiOpen(true)}
+                className="px-5 py-2.5 rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] text-white text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4 text-[#FBBF24]" />
+                <span>Yaki fragen</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowNewChat(true)}
+                className="px-5 py-2.5 rounded-full bg-[#131726] border border-white/12 text-slate-200 text-sm font-medium inline-flex items-center gap-2 cursor-pointer hover:border-white/25"
+              >
+                <MessageSquarePlus className="w-4 h-4 text-[#8B9BFF]" />
+                <span>Neuer Chat</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowVault(true)}
+                className="px-5 py-2.5 rounded-full bg-[#131726] border border-white/12 text-slate-200 text-sm font-medium inline-flex items-center gap-2 cursor-pointer hover:border-[#FBBF24]/50"
+              >
+                <Lock className="w-4 h-4 text-[#FBBF24]" />
+                <span>Geheim-Chats</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Toast Notification */}
+      {toast && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-[#131726] border border-[#8B9BFF]/40 text-xs sm:text-sm text-white shadow-2xl pointer-events-none">
+          {toast}
+        </div>
+      )}
+
+      {/* Modals */}
+      {showNewChat && (
+        <NewChatModal
+          onClose={() => setShowNewChat(false)}
+          onCreateChat={handleCreateChat}
+        />
+      )}
+
+      {showQR && (
+        <QRCodeModal
+          profile={store.profile}
+          onClose={() => setShowQR(false)}
+        />
+      )}
+
+      {showVault && (
+        <SecretVaultModal
+          chats={store.chats}
+          correctPin={store.profile.secretPin}
+          onClose={() => setShowVault(false)}
+          onOpenLockedChat={(id) => {
+            setYakiOpen(false);
+            setActiveChatId(id);
+          }}
+          onUnlockChat={(id) => {
+            updateChat(id, (c) => ({ ...c, isLocked: false }));
+            notify('Chat aus dem Geheim-Ordner entsperrt.');
+          }}
+        />
+      )}
+
+      {showSettings && (
+        <SettingsModal
+          store={store}
+          cloudUser={
+            firebaseUser
+              ? {
+                  uid: firebaseUser.uid,
+                  email: firebaseUser.email,
+                  displayName: firebaseUser.displayName,
+                }
+              : null
+          }
+          onSignOut={handleSignOut}
+          onClose={() => setShowSettings(false)}
+          onUpdateProfile={(updates) => {
+            updateProfile(updates);
+            notify('Einstellungen aktualisiert.');
+          }}
+          onRestoreStore={async (restored) => {
+            const hydrated = {
+              ...restored,
+              profile: { ...restored.profile, onboarded: true },
+            };
+            setStore(hydrated);
+            setActiveChatId(hydrated.chats.find((c) => !c.isLocked)?.id || null);
+            if (authReady && firebaseUser) {
+              try {
+                await saveProfileToFirestore(firebaseUser.uid, hydrated.profile);
+                for (const chat of hydrated.chats) {
+                  await createChatInFirestore(firebaseUser.uid, hydrated.profile, chat);
+                  for (const msg of chat.messages) {
+                    await addMessageToFirestore(firebaseUser.uid, chat, msg);
+                  }
+                }
+              } catch {
+                notify('Backup lokal geladen, Cloud-Upload unvollständig.');
+              }
+            }
+          }}
+          onResetData={() => {
+            clearStore();
+            if (authReady && firebaseUser) {
+              clearAllUserDataInFirestore(firebaseUser.uid).catch(() => {});
+            }
+            setStore(INITIAL_STORE);
+            setActiveChatId(null);
+            setYakiOpen(false);
+            setShowSettings(false);
+          }}
+        />
+      )}
+
+      {activeCall && callChat && (
+        <CallModal
+          chat={callChat}
+          initialMode={activeCall.mode}
+          onClose={() => setActiveCall(null)}
+          onLeaveAudioMessage={({ durationSec, audioUrl, transcript, waveform }) => {
+            handleSendMessage(callChat.id, {
+              id: `msg-call-${Date.now()}`,
+              chatId: callChat.id,
+              senderId: 'me',
+              senderName: store.profile.name || 'Ich',
+              isMe: true,
+              type: 'voice',
+              text: `Audio-Nachricht nach Anruf (${formatVoiceDuration(durationSec)})`,
+              time: formatTimeNow(),
+              timestamp: Date.now(),
+              status: store.profile.ghostMode ? 'sent' : 'delivered',
+              voice: {
+                durationSec,
+                audioUrl,
+                transcript,
+                waveform,
+              },
+            });
+            notify('Audio-Nachricht im Chat hinterlassen.');
+          }}
+        />
+      )}
+    </div>
+  );
+}

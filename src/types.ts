@@ -1,0 +1,150 @@
+export type FolderName = 'Privat' | 'Arbeit' | 'Familie' | 'Kanäle';
+export type WorkspaceMode = 'Privat' | 'Arbeit';
+export type DisappearingTimer = 'off' | '24h' | '7d' | '90d';
+export type ChatAccentColor = 'indigo' | 'emerald' | 'amber' | 'rose' | 'sky';
+export type ChatFilterTab = 'alle' | 'ungelesen' | 'gruppen' | 'stern';
+export type MessageStatus = 'sent' | 'delivered' | 'read';
+
+export interface UserProfile {
+  name: string;
+  username: string;
+  contact: string;
+  avatarInitials: string;
+  avatarColor: string;
+  avatarEmoji?: string;
+  workspace: WorkspaceMode;
+  ghostMode: boolean;
+  secretPin: string;
+  onboarded: boolean;
+  aiTone: 'locker' | 'sachlich' | 'kreativ';
+}
+
+export interface StarNote {
+  text: string;
+  author: string;
+  updatedAt: string;
+}
+
+export interface PollOption {
+  id: string;
+  label: string;
+  votes: number;
+  votedByMe?: boolean;
+}
+
+export interface PollData {
+  question: string;
+  anonymous: boolean;
+  options: PollOption[];
+}
+
+export interface EventData {
+  title: string;
+  dateISO: string;
+  displayDate: string;
+  location: string;
+  rsvp: {
+    yes: string[];
+    maybe: string[];
+    no: string[];
+  };
+}
+
+export interface ExpenseEntry {
+  id: string;
+  title: string;
+  amount: number;
+  paidBy: string;
+  splitBetween: string[];
+  createdAt: string;
+}
+
+export interface VoiceData {
+  durationSec: number;
+  transcript: string;
+  waveform: number[];
+  audioUrl?: string;
+}
+
+export interface MediaData {
+  url: string;
+  caption?: string;
+  viewOnce?: boolean;
+  viewed?: boolean;
+}
+
+export interface LocationData {
+  label: string;
+  address: string;
+  coords: string;
+  liveMinutes?: number;
+}
+
+export interface ReplyRef {
+  messageId: string;
+  senderName: string;
+  preview: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  chatId: string;
+  senderId: string;
+  senderName: string;
+  isMe: boolean;
+  type: 'text' | 'voice' | 'image' | 'location' | 'poll' | 'event' | 'expense' | 'system';
+  text: string;
+  time: string;
+  timestamp: number;
+  status: MessageStatus;
+  replyTo?: ReplyRef;
+  reactions?: Record<string, string[]>;
+  deletedForAll?: boolean;
+  translatedText?: string;
+  reminderText?: string;
+  disappearing?: boolean;
+  voice?: VoiceData;
+  media?: MediaData;
+  location?: LocationData;
+  poll?: PollData;
+  event?: EventData;
+  expense?: ExpenseEntry;
+}
+
+export interface ChatThread {
+  id: string;
+  name: string;
+  initials: string;
+  avatarColor: string;
+  isGroup: boolean;
+  isChannel?: boolean;
+  isStarred: boolean;
+  isMuted: boolean;
+  isArchived: boolean;
+  isLocked: boolean;
+  folder: FolderName;
+  unreadCount: number;
+  lastPreview: string;
+  lastTime: string;
+  lastTimestamp: number;
+  statusText: string;
+  isTyping?: boolean;
+  accentColor: ChatAccentColor;
+  disappearingTimer: DisappearingTimer;
+  starNote?: StarNote;
+  participants: string[];
+  messages: ChatMessage[];
+}
+
+export interface YakiMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  time: string;
+}
+
+export interface StarYakStore {
+  profile: UserProfile;
+  chats: ChatThread[];
+  yakiMessages: YakiMessage[];
+}

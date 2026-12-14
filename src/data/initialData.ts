@@ -1,0 +1,18 @@
+import { StarYakStore } from '../types';
+
+export const INITIAL_STORE: StarYakStore = {
+  profile: {
+    name: '',
+    username: '',
+    contact: '',
+    avatarInitials: '',
+    avatarColor: '#4F5BD5',
+    workspace: 'Privat',
+    ghostMode: false,
+    secretPin: '1234',
+    onboarded: false,
+    aiTone: 'locker',
+  },
+  yakiMessages: [],
+  chats: [],
+};

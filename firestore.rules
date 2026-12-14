@@ -1,0 +1,323 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core hardened primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsername(handle) {
+      return handle is string && handle.size() >= 3 && handle.size() <= 32 && handle.matches('^[a-z0-9_.]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Username lookup blueprint
+    function isValidUsernameDoc(data, handle) {
+      return data.keys().hasAll(['uid', 'username', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'username', 'email', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidUsername(data.username)
+        && data.username == handle
+        && data.email is string && data.email.size() >= 4 && data.email.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    // UserProfileDoc validation blueprint
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'username', 'contact', 'avatarInitials', 'avatarColor',
+          'workspace', 'ghostMode', 'secretPin', 'onboarded', 'aiTone',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'username', 'contact', 'avatarInitials', 'avatarColor',
+          'avatarEmoji', 'workspace', 'ghostMode', 'secretPin', 'onboarded',
+          'aiTone', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() <= 80
+        && data.username is string && data.username.size() <= 32
+        && data.contact is string && data.contact.size() <= 120
+        && data.avatarInitials is string && data.avatarInitials.size() <= 4
+        && data.avatarColor is string && data.avatarColor.size() <= 20
+        && (!('avatarEmoji' in data) || (data.avatarEmoji is string && data.avatarEmoji.size() <= 16))
+        && data.workspace in ['Privat', 'Arbeit']
+        && data.ghostMode is bool
+        && data.secretPin is string && data.secretPin.matches('^[0-9]{4}$')
+        && data.onboarded is bool
+        && data.aiTone in ['locker', 'sachlich', 'kreativ']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ChatThreadDoc validation blueprint
+    function isValidChatThread(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'initials', 'avatarColor', 'isGroup', 'isChannel',
+          'isStarred', 'isMuted', 'isArchived', 'isLocked', 'folder',
+          'unreadCount', 'lastPreview', 'lastTime', 'lastTimestamp',
+          'statusText', 'accentColor', 'disappearingTimer', 'participants',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'initials', 'avatarColor', 'isGroup', 'isChannel',
+          'isStarred', 'isMuted', 'isArchived', 'isLocked', 'folder',
+          'unreadCount', 'lastPreview', 'lastTime', 'lastTimestamp',
+          'statusText', 'accentColor', 'disappearingTimer', 'participants',
+          'starNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.initials is string && data.initials.size() <= 4
+        && data.avatarColor is string && data.avatarColor.size() <= 20
+        && data.isGroup is bool
+        && data.isChannel is bool
+        && data.isStarred is bool
+        && data.isMuted is bool
+        && data.isArchived is bool
+        && data.isLocked is bool
+        && data.folder in ['Privat', 'Arbeit', 'Familie', 'Kanäle']
+        && data.unreadCount is number && data.unreadCount >= 0 && data.unreadCount <= 100000
+        && data.lastPreview is string && data.lastPreview.size() <= 300
+        && data.lastTime is string && data.lastTime.size() <= 20
+        && data.lastTimestamp is number
+        && data.statusText is string && data.statusText.size() <= 140
+        && data.accentColor in ['indigo', 'emerald', 'amber', 'rose', 'sky']
+        && data.disappearingTimer in ['off', '24h', '7d', '90d']
+        && data.participants is list && data.participants.size() <= 25
+        && (data.participants.size() == 0 || (data.participants[0] is string && data.participants[0].size() <= 80))
+        && (!('starNote' in data) || (
+          data.starNote is map
+          && data.starNote.keys().hasAll(['text', 'author', 'updatedAt'])
+          && data.starNote.keys().hasOnly(['text', 'author', 'updatedAt'])
+          && data.starNote.text is string && data.starNote.text.size() <= 500
+          && data.starNote.author is string && data.starNote.author.size() <= 80
+          && data.starNote.updatedAt is string && data.starNote.updatedAt.size() <= 40
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ChatMessageDoc validation blueprint
+    function isValidChatMessage(data, userId, chatId) {
+      return data.keys().hasAll([
+          'ownerId', 'chatId', 'senderId', 'senderName', 'isMe', 'type',
+          'text', 'time', 'timestamp', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'chatId', 'senderId', 'senderName', 'isMe', 'type',
+          'text', 'time', 'timestamp', 'status', 'deletedForAll',
+          'translatedText', 'reminderText', 'disappearing',
+          'replyTo', 'reactions', 'voice', 'media', 'location', 'poll', 'event', 'expense',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.chatId)
+        && data.chatId == chatId
+        && data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+        && data.isMe is bool
+        && data.type in ['text', 'voice', 'image', 'location', 'poll', 'event', 'expense', 'system']
+        && data.text is string && data.text.size() <= 4000
+        && data.time is string && data.time.size() <= 20
+        && data.timestamp is number
+        && data.status in ['sent', 'delivered', 'read']
+        && (!('deletedForAll' in data) || data.deletedForAll is bool)
+        && (!('translatedText' in data) || (data.translatedText is string && data.translatedText.size() <= 4000))
+        && (!('reminderText' in data) || (data.reminderText is string && data.reminderText.size() <= 120))
+        && (!('disappearing' in data) || data.disappearing is bool)
+        && (!('replyTo' in data) || data.replyTo is map)
+        && (!('reactions' in data) || data.reactions is map)
+        && (!('voice' in data) || data.voice is map)
+        && (!('media' in data) || data.media is map)
+        && (!('location' in data) || data.location is map)
+        && (!('poll' in data) || data.poll is map)
+        && (!('event' in data) || data.event is map)
+        && (!('expense' in data) || data.expense is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // YakiMessageDoc validation blueprint
+    function isValidYakiMessage(data, userId) {
+      return data.keys().hasAll(['ownerId', 'role', 'text', 'time', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'role', 'text', 'time', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.role in ['user', 'assistant']
+        && data.text is string && data.text.size() <= 8000
+        && data.time is string && data.time.size() <= 20
+        && data.createdAt is timestamp;
+    }
+
+    // Unique @username lookup (exact handle get only, listing disabled to prevent enumeration)
+    match /usernames/{username} {
+      allow get: if isValidUsername(username);
+      allow list: if false;
+
+      allow create: if isValidUsername(username)
+        && isSignedIn()
+        && isValidUsernameDoc(incoming(), username)
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isValidUsername(username)
+        && isSignedIn()
+        && existing().uid == request.auth.uid;
+    }
+
+    // Users collection (PII strictly owner-isolated)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'username', 'contact', 'avatarInitials', 'avatarColor', 'avatarEmoji',
+            'workspace', 'ghostMode', 'secretPin', 'onboarded', 'aiTone', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // User's chat threads (Master Gate: parent user doc must exist)
+      match /chats/{chatId} {
+        allow get: if isValidId(userId) && isValidId(chatId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(chatId)
+          && isOwner(userId)
+          && isValidChatThread(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(chatId)
+          && isOwner(userId)
+          && isValidChatThread(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'initials', 'avatarColor', 'isStarred', 'isMuted', 'isArchived',
+              'isLocked', 'folder', 'unreadCount', 'lastPreview', 'lastTime',
+              'lastTimestamp', 'statusText', 'accentColor', 'disappearingTimer',
+              'participants', 'starNote', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isValidId(userId)
+          && isValidId(chatId)
+          && isOwner(userId);
+
+        // Messages subcollection (Master Gate: parent chat thread must exist)
+        match /messages/{messageId} {
+          allow get: if isValidId(userId) && isValidId(chatId) && isValidId(messageId)
+            && isOwner(userId)
+            && exists(/databases/$(database)/documents/users/$(userId)/chats/$(chatId));
+
+          allow list: if isOwner(userId)
+            && existing().ownerId == request.auth.uid
+            && existing().chatId == chatId;
+
+          allow create: if isValidId(userId)
+            && isValidId(chatId)
+            && isValidId(messageId)
+            && isOwner(userId)
+            && isValidChatMessage(incoming(), userId, chatId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && existsAfter(/databases/$(database)/documents/users/$(userId)/chats/$(chatId));
+
+          allow update: if isValidId(userId)
+            && isValidId(chatId)
+            && isValidId(messageId)
+            && isOwner(userId)
+            && isValidChatMessage(incoming(), userId, chatId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().chatId == existing().chatId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && exists(/databases/$(database)/documents/users/$(userId)/chats/$(chatId))
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'text', 'status', 'deletedForAll', 'translatedText', 'reminderText',
+                'reactions', 'media', 'poll', 'event', 'updatedAt'
+              ])
+            );
+
+          allow delete: if isValidId(userId)
+            && isValidId(chatId)
+            && isValidId(messageId)
+            && isOwner(userId);
+        }
+      }
+
+      // Yaki AI assistant history (Master Gate: parent user doc must exist)
+      match /yakiMessages/{messageId} {
+        allow get: if isValidId(userId) && isValidId(messageId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(messageId)
+          && isOwner(userId)
+          && isValidYakiMessage(incoming(), userId)
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if false;
+
+        allow delete: if isValidId(userId)
+          && isValidId(messageId)
+          && isOwner(userId);
+      }
+    }
+  }
+}

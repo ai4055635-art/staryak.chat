@@ -1,0 +1,533 @@
+import {
+  collection,
+  deleteDoc,
+  deleteField,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+import { ChatMessage, ChatThread, StarYakStore, UserProfile, YakiMessage } from '../types';
+
+function sanitizeId(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_\-]/g, '-').slice(0, 128);
+  return cleaned || `id-${Date.now()}`;
+}
+
+export function normalizeUsername(raw: string): string {
+  return raw.trim().replace(/^@+/, '').toLowerCase();
+}
+
+export function isValidUsernameFormat(raw: string): boolean {
+  const clean = normalizeUsername(raw);
+  return /^[a-z0-9_.]{3,32}$/.test(clean);
+}
+
+export async function resolveEmailForUsername(rawHandle: string): Promise<string | null> {
+  const clean = normalizeUsername(rawHandle);
+  if (!isValidUsernameFormat(clean)) return null;
+  const path = `usernames/${clean}`;
+  try {
+    const snap = await getDoc(doc(db, 'usernames', clean));
+    if (!snap.exists()) return null;
+    const data = snap.data() as { email?: string };
+    return data.email ? String(data.email) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function isUsernameAvailable(rawHandle: string): Promise<boolean> {
+  const clean = normalizeUsername(rawHandle);
+  if (!isValidUsernameFormat(clean)) return false;
+  const path = `usernames/${clean}`;
+  try {
+    const snap = await getDoc(doc(db, 'usernames', clean));
+    return !snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function claimUsernameInFirestore(
+  uid: string,
+  rawHandle: string,
+  email: string
+): Promise<void> {
+  const clean = normalizeUsername(rawHandle);
+  if (!isValidUsernameFormat(clean)) {
+    throw new Error('Ungültiger @benutzername (3–32 Zeichen, a-z, 0-9, _ oder .).');
+  }
+  const path = `usernames/${clean}`;
+  try {
+    await setDoc(doc(db, 'usernames', clean), {
+      uid,
+      username: clean,
+      email: email.trim().toLowerCase().slice(0, 120),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateUsernameInFirestore(
+  uid: string,
+  oldHandle: string,
+  newHandle: string,
+  email: string
+): Promise<void> {
+  const oldClean = normalizeUsername(oldHandle);
+  const newClean = normalizeUsername(newHandle);
+  if (!isValidUsernameFormat(newClean)) {
+    throw new Error('Ungültiger @benutzername (3–32 Zeichen, a-z, 0-9, _ oder .).');
+  }
+  if (oldClean === newClean) return;
+
+  const newSnap = await getDoc(doc(db, 'usernames', newClean));
+  if (newSnap.exists()) {
+    const existingData = newSnap.data() as { uid?: string };
+    if (existingData.uid !== uid) {
+      throw new Error(`@${newClean} ist leider schon vergeben.`);
+    }
+  }
+
+  await claimUsernameInFirestore(uid, newClean, email);
+  if (oldClean && isValidUsernameFormat(oldClean)) {
+    try {
+      await deleteDoc(doc(db, 'usernames', oldClean));
+    } catch {
+      // Ignore cleanup failure for previous handle
+    }
+  }
+}
+
+function serializeChatThread(uid: string, chat: ChatThread, isCreate: boolean) {
+  const base: Record<string, unknown> = {
+    ownerId: uid,
+    name: (chat.name || 'Chat').slice(0, 100),
+    initials: (chat.initials || 'SY').slice(0, 4),
+    avatarColor: (chat.avatarColor || '#4F5BD5').slice(0, 20),
+    isGroup: Boolean(chat.isGroup),
+    isChannel: Boolean(chat.isChannel),
+    isStarred: Boolean(chat.isStarred),
+    isMuted: Boolean(chat.isMuted),
+    isArchived: Boolean(chat.isArchived),
+    isLocked: Boolean(chat.isLocked),
+    folder: chat.folder,
+    unreadCount: Math.max(0, Math.min(100000, Number(chat.unreadCount) || 0)),
+    lastPreview: (chat.lastPreview || '').slice(0, 300),
+    lastTime: (chat.lastTime || '').slice(0, 20),
+    lastTimestamp: Number(chat.lastTimestamp) || Date.now(),
+    statusText: (chat.statusText || 'Online').slice(0, 140),
+    accentColor: chat.accentColor || 'indigo',
+    disappearingTimer: chat.disappearingTimer || 'off',
+    participants: (chat.participants || []).slice(0, 25).map((p) => String(p).slice(0, 80)),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (chat.starNote) {
+    base.starNote = {
+      text: (chat.starNote.text || '').slice(0, 500),
+      author: (chat.starNote.author || '').slice(0, 80),
+      updatedAt: (chat.starNote.updatedAt || '').slice(0, 40),
+    };
+  } else if (!isCreate) {
+    base.starNote = deleteField();
+  }
+
+  if (isCreate) {
+    base.createdAt = serverTimestamp();
+  }
+
+  return base;
+}
+
+function serializeMediaForFirestore(media: NonNullable<ChatMessage['media']>) {
+  const safeUrl =
+    media.url && !media.url.startsWith('data:') && !media.url.startsWith('blob:')
+      ? media.url.slice(0, 500)
+      : '';
+  return {
+    url: safeUrl,
+    caption: (media.caption || '').slice(0, 400),
+    viewOnce: Boolean(media.viewOnce),
+    viewed: Boolean(media.viewed),
+  };
+}
+
+function serializeChatMessage(uid: string, chatId: string, msg: ChatMessage, isCreate: boolean) {
+  const payload: Record<string, unknown> = {
+    ownerId: uid,
+    chatId: sanitizeId(chatId),
+    senderId: (msg.senderId || 'me').slice(0, 128),
+    senderName: (msg.senderName || 'Ich').slice(0, 80),
+    isMe: Boolean(msg.isMe),
+    type: msg.type,
+    text: (msg.text || '').slice(0, 4000),
+    time: (msg.time || '').slice(0, 20),
+    timestamp: Number(msg.timestamp) || Date.now(),
+    status: msg.status || 'sent',
+    updatedAt: serverTimestamp(),
+  };
+
+  if (msg.deletedForAll !== undefined) payload.deletedForAll = Boolean(msg.deletedForAll);
+  if (msg.translatedText !== undefined) payload.translatedText = msg.translatedText.slice(0, 4000);
+  if (msg.reminderText !== undefined) payload.reminderText = msg.reminderText.slice(0, 120);
+  if (msg.disappearing !== undefined) payload.disappearing = Boolean(msg.disappearing);
+  if (msg.replyTo) payload.replyTo = msg.replyTo;
+  if (msg.reactions) payload.reactions = msg.reactions;
+  if (msg.voice) {
+    payload.voice = {
+      durationSec: msg.voice.durationSec,
+      transcript: (msg.voice.transcript || '').slice(0, 2000),
+      waveform: (msg.voice.waveform || []).slice(0, 64),
+    };
+  }
+  if (msg.media) payload.media = serializeMediaForFirestore(msg.media);
+  if (msg.location) payload.location = msg.location;
+  if (msg.poll) payload.poll = msg.poll;
+  if (msg.event) payload.event = msg.event;
+  if (msg.expense) payload.expense = msg.expense;
+
+  if (isCreate) {
+    payload.createdAt = serverTimestamp();
+  }
+
+  return payload;
+}
+
+function serializeProfileFields(uid: string, profile: UserProfile) {
+  const cleanPin = (profile.secretPin || '1234').replace(/[^0-9]/g, '').padEnd(4, '0').slice(0, 4);
+  return {
+    ownerId: uid,
+    name: (profile.name || '').slice(0, 80),
+    username: normalizeUsername(profile.username || '').slice(0, 32),
+    contact: (profile.contact || '').slice(0, 120),
+    avatarInitials: (profile.avatarInitials || '').slice(0, 4),
+    avatarColor: (profile.avatarColor || '#4F5BD5').slice(0, 20),
+    avatarEmoji: (profile.avatarEmoji || '').slice(0, 16),
+    workspace: profile.workspace || 'Privat',
+    ghostMode: Boolean(profile.ghostMode),
+    secretPin: cleanPin,
+    onboarded: Boolean(profile.onboarded),
+    aiTone: profile.aiTone || 'locker',
+    updatedAt: serverTimestamp(),
+  };
+}
+
+export async function loadUserStoreFromFirestore(uid: string): Promise<StarYakStore | null> {
+  const userPath = `users/${uid}`;
+  try {
+    const userSnap = await getDoc(doc(db, 'users', uid));
+    if (!userSnap.exists()) {
+      return null;
+    }
+
+    const userData = userSnap.data() as Record<string, unknown>;
+    const profile: UserProfile = {
+      name: String(userData.name || ''),
+      username: String(userData.username || ''),
+      contact: String(userData.contact || ''),
+      avatarInitials: String(userData.avatarInitials || ''),
+      avatarColor: String(userData.avatarColor || '#4F5BD5'),
+      avatarEmoji: userData.avatarEmoji ? String(userData.avatarEmoji) : undefined,
+      workspace: userData.workspace === 'Arbeit' ? 'Arbeit' : 'Privat',
+      ghostMode: Boolean(userData.ghostMode),
+      secretPin: String(userData.secretPin || '1234'),
+      onboarded: Boolean(userData.onboarded),
+      aiTone:
+        userData.aiTone === 'sachlich' || userData.aiTone === 'kreativ'
+          ? userData.aiTone
+          : 'locker',
+    };
+
+    const chatsPath = `users/${uid}/chats`;
+    const chatsQuery = query(
+      collection(db, chatsPath),
+      where('ownerId', '==', uid),
+      orderBy('lastTimestamp', 'desc'),
+      limit(100)
+    );
+    const chatSnaps = await getDocs(chatsQuery);
+
+    const chats: ChatThread[] = await Promise.all(
+      chatSnaps.docs.map(async (chatDoc) => {
+        const d = chatDoc.data() as Record<string, unknown>;
+        const msgPath = `users/${uid}/chats/${chatDoc.id}/messages`;
+        const msgQuery = query(
+          collection(db, msgPath),
+          where('ownerId', '==', uid),
+          where('chatId', '==', chatDoc.id),
+          orderBy('timestamp', 'asc'),
+          limit(200)
+        );
+        const msgSnaps = await getDocs(msgQuery);
+        const messages: ChatMessage[] = msgSnaps.docs.map((mDoc) => {
+          const md = mDoc.data() as Record<string, unknown>;
+          return {
+            id: mDoc.id,
+            chatId: chatDoc.id,
+            senderId: String(md.senderId || 'me'),
+            senderName: String(md.senderName || 'Ich'),
+            isMe: Boolean(md.isMe),
+            type: md.type as ChatMessage['type'],
+            text: String(md.text || ''),
+            time: String(md.time || ''),
+            timestamp: Number(md.timestamp || Date.now()),
+            status: (md.status as ChatMessage['status']) || 'sent',
+            deletedForAll: md.deletedForAll as boolean | undefined,
+            translatedText: md.translatedText as string | undefined,
+            reminderText: md.reminderText as string | undefined,
+            disappearing: md.disappearing as boolean | undefined,
+            replyTo: md.replyTo as ChatMessage['replyTo'],
+            reactions: md.reactions as ChatMessage['reactions'],
+            voice: md.voice as ChatMessage['voice'],
+            media: md.media as ChatMessage['media'],
+            location: md.location as ChatMessage['location'],
+            poll: md.poll as ChatMessage['poll'],
+            event: md.event as ChatMessage['event'],
+            expense: md.expense as ChatMessage['expense'],
+          };
+        });
+
+        return {
+          id: chatDoc.id,
+          name: String(d.name || 'Chat'),
+          initials: String(d.initials || 'SY'),
+          avatarColor: String(d.avatarColor || '#4F5BD5'),
+          isGroup: Boolean(d.isGroup),
+          isChannel: Boolean(d.isChannel),
+          isStarred: Boolean(d.isStarred),
+          isMuted: Boolean(d.isMuted),
+          isArchived: Boolean(d.isArchived),
+          isLocked: Boolean(d.isLocked),
+          folder: (d.folder as ChatThread['folder']) || 'Privat',
+          unreadCount: Number(d.unreadCount || 0),
+          lastPreview: String(d.lastPreview || ''),
+          lastTime: String(d.lastTime || ''),
+          lastTimestamp: Number(d.lastTimestamp || Date.now()),
+          statusText: String(d.statusText || 'Online'),
+          accentColor: (d.accentColor as ChatThread['accentColor']) || 'indigo',
+          disappearingTimer: (d.disappearingTimer as ChatThread['disappearingTimer']) || 'off',
+          participants: Array.isArray(d.participants) ? d.participants.map(String) : [],
+          starNote: d.starNote as ChatThread['starNote'],
+          messages,
+        };
+      })
+    );
+
+    const yakiPath = `users/${uid}/yakiMessages`;
+    const yakiQuery = query(
+      collection(db, yakiPath),
+      where('ownerId', '==', uid),
+      limit(100)
+    );
+    const yakiSnaps = await getDocs(yakiQuery);
+    const yakiMessages: YakiMessage[] = yakiSnaps.docs
+      .map((yd) => {
+        const d = yd.data() as Record<string, unknown>;
+        return {
+          id: yd.id,
+          role: d.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+          text: String(d.text || ''),
+          time: String(d.time || ''),
+        };
+      })
+      .sort((a, b) => a.id.localeCompare(b.id));
+
+    return { profile, chats, yakiMessages };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, userPath);
+  }
+}
+
+export async function saveProfileToFirestore(uid: string, profile: UserProfile): Promise<void> {
+  const path = `users/${uid}`;
+  const ref = doc(db, 'users', uid);
+
+  try {
+    const existing = await getDoc(ref);
+    const data = serializeProfileFields(uid, profile);
+
+    if (!existing.exists()) {
+      await setDoc(ref, { ...data, createdAt: serverTimestamp() });
+    } else {
+      const updateFields: Record<string, unknown> = { ...data };
+      delete updateFields.ownerId;
+      await updateDoc(ref, updateFields);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function createChatInFirestore(
+  uid: string,
+  profile: UserProfile,
+  chat: ChatThread
+): Promise<void> {
+  const chatId = sanitizeId(chat.id);
+  const path = `users/${uid}/chats/${chatId}`;
+  try {
+    const userRef = doc(db, 'users', uid);
+    const userSnap = await getDoc(userRef);
+    const batch = writeBatch(db);
+    if (!userSnap.exists()) {
+      batch.set(userRef, {
+        ...serializeProfileFields(uid, profile),
+        createdAt: serverTimestamp(),
+      });
+    }
+    batch.set(doc(db, 'users', uid, 'chats', chatId), serializeChatThread(uid, chat, true));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateChatInFirestore(uid: string, chat: ChatThread): Promise<void> {
+  const chatId = sanitizeId(chat.id);
+  const path = `users/${uid}/chats/${chatId}`;
+  try {
+    const updatePayload = serializeChatThread(uid, chat, false);
+    delete updatePayload.ownerId;
+    await updateDoc(doc(db, 'users', uid, 'chats', chatId), updatePayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function addMessageToFirestore(
+  uid: string,
+  chat: ChatThread,
+  msg: ChatMessage
+): Promise<void> {
+  const chatId = sanitizeId(chat.id);
+  const msgId = sanitizeId(msg.id);
+  const path = `users/${uid}/chats/${chatId}/messages/${msgId}`;
+  try {
+    const batch = writeBatch(db);
+    batch.set(
+      doc(db, 'users', uid, 'chats', chatId, 'messages', msgId),
+      serializeChatMessage(uid, chatId, msg, true)
+    );
+    const chatUpdate = serializeChatThread(uid, chat, false);
+    delete chatUpdate.ownerId;
+    batch.update(doc(db, 'users', uid, 'chats', chatId), chatUpdate);
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateMessageInFirestore(
+  uid: string,
+  chatId: string,
+  msg: ChatMessage
+): Promise<void> {
+  const safeChatId = sanitizeId(chatId);
+  const msgId = sanitizeId(msg.id);
+  const path = `users/${uid}/chats/${safeChatId}/messages/${msgId}`;
+  try {
+    const patch: Record<string, unknown> = {
+      text: (msg.text || '').slice(0, 4000),
+      status: msg.status,
+      updatedAt: serverTimestamp(),
+    };
+    if (msg.deletedForAll !== undefined) patch.deletedForAll = Boolean(msg.deletedForAll);
+    if (msg.translatedText !== undefined) patch.translatedText = msg.translatedText.slice(0, 4000);
+    if (msg.reminderText !== undefined) patch.reminderText = msg.reminderText.slice(0, 120);
+    if (msg.reactions !== undefined) patch.reactions = msg.reactions;
+    if (msg.media !== undefined) patch.media = serializeMediaForFirestore(msg.media);
+    if (msg.poll !== undefined) patch.poll = msg.poll;
+    if (msg.event !== undefined) patch.event = msg.event;
+
+    await updateDoc(doc(db, 'users', uid, 'chats', safeChatId, 'messages', msgId), patch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function addYakiMessageToFirestore(
+  uid: string,
+  profile: UserProfile,
+  msg: YakiMessage
+): Promise<void> {
+  const msgId = sanitizeId(msg.id);
+  const path = `users/${uid}/yakiMessages/${msgId}`;
+  try {
+    const userRef = doc(db, 'users', uid);
+    const userSnap = await getDoc(userRef);
+    const batch = writeBatch(db);
+    if (!userSnap.exists()) {
+      batch.set(userRef, {
+        ...serializeProfileFields(uid, profile),
+        createdAt: serverTimestamp(),
+      });
+    }
+    batch.set(doc(db, 'users', uid, 'yakiMessages', msgId), {
+      ownerId: uid,
+      role: msg.role,
+      text: (msg.text || '').slice(0, 8000),
+      time: (msg.time || '').slice(0, 20),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function clearYakiMessagesInFirestore(uid: string): Promise<void> {
+  const path = `users/${uid}/yakiMessages`;
+  try {
+    const q = query(collection(db, path), where('ownerId', '==', uid), limit(100));
+    const snaps = await getDocs(q);
+    await Promise.all(snaps.docs.map((d) => deleteDoc(d.ref)));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function clearAllUserDataInFirestore(uid: string): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    const userRef = doc(db, 'users', uid);
+    const userSnap = await getDoc(userRef);
+    const username = userSnap.exists()
+      ? normalizeUsername(String((userSnap.data() as { username?: string }).username || ''))
+      : '';
+
+    const chatsQ = query(collection(db, `users/${uid}/chats`), where('ownerId', '==', uid), limit(100));
+    const chatSnaps = await getDocs(chatsQ);
+    for (const chatDoc of chatSnaps.docs) {
+      const msgsQ = query(
+        collection(db, `users/${uid}/chats/${chatDoc.id}/messages`),
+        where('ownerId', '==', uid),
+        where('chatId', '==', chatDoc.id),
+        limit(200)
+      );
+      const msgSnaps = await getDocs(msgsQ);
+      await Promise.all(msgSnaps.docs.map((m) => deleteDoc(m.ref)));
+      await deleteDoc(chatDoc.ref);
+    }
+    await clearYakiMessagesInFirestore(uid);
+    if (username && isValidUsernameFormat(username)) {
+      await deleteDoc(doc(db, 'usernames', username)).catch(() => {});
+    }
+    if (userSnap.exists()) {
+      await deleteDoc(userRef);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

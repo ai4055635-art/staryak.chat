@@ -1,0 +1,741 @@
+import React, { useEffect, useState } from 'react';
+import {
+  BarChart2,
+  Calendar,
+  Wallet,
+  Mic,
+  Sparkles,
+  Lock,
+  ArrowRight,
+  ArrowLeft,
+  Check,
+  ShieldCheck,
+  Mail,
+  AtSign,
+  Eye,
+  EyeOff,
+  LogIn,
+} from 'lucide-react';
+import { UserProfile } from '../types';
+import {
+  isUsernameAvailable,
+  isValidUsernameFormat,
+  normalizeUsername,
+} from '../services/firestoreSync';
+
+export interface RegisterAccountPayload {
+  email: string;
+  username: string;
+  password: string;
+  name: string;
+  avatarColor: string;
+  avatarEmoji?: string;
+  secretPin: string;
+}
+
+interface LandingOnboardingProps {
+  profile: UserProfile;
+  authLoading?: boolean;
+  onPasswordLogin: (identifier: string, password: string) => Promise<string | null>;
+  onPasswordRegister: (payload: RegisterAccountPayload) => Promise<string | null>;
+}
+
+const AVATAR_COLORS = [
+  '#4F5BD5',
+  '#3E476E',
+  '#5C3B4D',
+  '#5B513A',
+  '#2E564F',
+  '#4C3F6E',
+  '#364A63',
+  '#7C3AED',
+];
+
+const FEATURE_ITEMS = [
+  { icon: BarChart2, label: 'Umfragen' },
+  { icon: Calendar, label: 'Termine & Zusagen' },
+  { icon: Wallet, label: 'Wer schuldet wem?' },
+  { icon: Mic, label: 'Sprachnachrichten' },
+  { icon: Sparkles, label: 'KI-Hilfe' },
+  { icon: Lock, label: 'Keine Werbung' },
+];
+
+export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
+  profile,
+  authLoading = false,
+  onPasswordLogin,
+  onPasswordRegister,
+}) => {
+  const [view, setView] = useState<'landing' | 'login' | 'register'>('landing');
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+
+  // Login state
+  const [loginIdentifier, setLoginIdentifier] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+
+  // Register state
+  const [email, setEmail] = useState(profile.contact || '');
+  const [username, setUsername] = useState(profile.username || '');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [code, setCode] = useState('');
+  const [resendConnected, setResendConnected] = useState<boolean | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const [name, setName] = useState(profile.name || '');
+  const [secretPin, setSecretPin] = useState(profile.secretPin || '1234');
+  const [selectedColor, setSelectedColor] = useState(profile.avatarColor || AVATAR_COLORS[0]);
+  const [selectedEmoji, setSelectedEmoji] = useState<string>('');
+  const [error, setError] = useState('');
+  const [emailSendFailed, setEmailSendFailed] = useState(false);
+
+  useEffect(() => {
+    fetch('/api/email/status')
+      .then((r) => r.json())
+      .then((d: { connected?: boolean }) => setResendConnected(Boolean(d.connected)))
+      .catch(() => setResendConnected(false));
+  }, []);
+
+  const requestEmailVerificationCode = async (targetEmail: string): Promise<'sent' | 'not_configured' | 'error'> => {
+    try {
+      const res = await fetch('/api/auth/request-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contact: targetEmail }),
+      });
+      if (res.status === 503) {
+        return 'not_configured';
+      }
+      const data = (await res.json()) as { sent?: boolean; error?: string };
+      if (!res.ok || !data.sent) {
+        setError(data.error || 'Bestätigungscode konnte nicht gesendet werden.');
+        return 'error';
+      }
+      return 'sent';
+    } catch {
+      return 'not_configured';
+    }
+  };
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting || authLoading) return;
+    if (!loginIdentifier.trim() || !loginPassword) {
+      setError('Bitte gib deine E-Mail oder deinen @benutzernamen und dein Passwort ein.');
+      return;
+    }
+    setSubmitting(true);
+    setError('');
+    try {
+      const errMsg = await onPasswordLogin(loginIdentifier.trim(), loginPassword);
+      if (errMsg) {
+        setError(errMsg);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleStep1Next = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting) return;
+    setError('');
+    setEmailSendFailed(false);
+
+    const trimmedEmail = email.trim().toLowerCase();
+    const cleanHandle = normalizeUsername(username);
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError('Bitte gib eine gültige E-Mail-Adresse ein.');
+      return;
+    }
+    if (!isValidUsernameFormat(cleanHandle)) {
+      setError('Dein @benutzername muss 3–32 Zeichen lang sein (a-z, 0-9, _ oder .).');
+      return;
+    }
+    if (password.length < 6) {
+      setError('Bitte wähle ein Passwort mit mindestens 6 Zeichen.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const free = await isUsernameAvailable(cleanHandle);
+      if (!free) {
+        setError(`@${cleanHandle} ist leider schon vergeben. Bitte wähle einen anderen.`);
+        return;
+      }
+
+      if (resendConnected) {
+        const result = await requestEmailVerificationCode(trimmedEmail);
+        if (result === 'error') {
+          setEmailSendFailed(true);
+          return;
+        }
+        if (result === 'sent') {
+          setCode('');
+          setStep(2);
+          return;
+        }
+      }
+
+      setStep(3);
+    } catch {
+      setError('Benutzername konnte gerade nicht geprüft werden. Bitte versuche es erneut.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleStep2Next = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = code.replace(/\s+/g, '');
+    if (cleaned.length !== 6) {
+      setError('Bitte gib den 6-stelligen Bestätigungscode aus deiner E-Mail ein.');
+      return;
+    }
+    setSubmitting(true);
+    setError('');
+    try {
+      const res = await fetch('/api/auth/verify-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contact: email.trim().toLowerCase(), code: cleaned }),
+      });
+      const data = (await res.json()) as { verified?: boolean; error?: string };
+      if (!res.ok || !data.verified) {
+        setError(data.error || 'Der Bestätigungscode ist ungültig.');
+        return;
+      }
+      setStep(3);
+    } catch {
+      setError('Verifizierung fehlgeschlagen.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleStep3Finish = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting || authLoading) return;
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setError('Bitte gib deinen Profilnamen ein.');
+      return;
+    }
+    const cleanedPin = secretPin.replace(/[^0-9]/g, '');
+    if (cleanedPin.length !== 4) {
+      setError('Bitte wähle eine 4-stellige PIN für deinen Geheim-Chat-Ordner.');
+      return;
+    }
+
+    setSubmitting(true);
+    setError('');
+    try {
+      const errMsg = await onPasswordRegister({
+        email: email.trim().toLowerCase(),
+        username: normalizeUsername(username),
+        password,
+        name: trimmedName,
+        avatarColor: selectedColor,
+        avatarEmoji: selectedEmoji || undefined,
+        secretPin: cleanedPin,
+      });
+      if (errMsg) {
+        setError(errMsg);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen w-full starry-canvas flex flex-col items-center justify-center px-5 py-10 relative overflow-hidden">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute top-10 left-1/2 -translate-x-1/2 w-[520px] h-[300px] rounded-full bg-[#6366F1]/12 blur-[110px]"
+      />
+
+      <div className="w-full max-w-xl mx-auto flex flex-col items-center text-center relative z-10">
+        <div className="mb-6 relative">
+          <img
+            src="/staryak-logo.png"
+            alt="StarYak Logo"
+            className="w-28 h-28 sm:w-32 sm:h-32 object-contain drop-shadow-[0_12px_32px_rgba(99,102,241,0.35)] select-none"
+          />
+        </div>
+
+        {view === 'landing' && (
+          <>
+            <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.08] mb-4 text-balance">
+              Star<span className="text-[#8B9BFF]">Yak</span>
+              <br />
+              Chat
+            </h1>
+
+            <p className="text-slate-300/90 text-base sm:text-lg leading-relaxed max-w-md mb-8">
+              Vertraut wie dein Messenger. Mit mehr Privatsphäre – und Extras, die deinen Alltag leichter machen.
+            </p>
+
+            <div className="flex flex-wrap items-center justify-center gap-2.5 max-w-md mb-10">
+              {FEATURE_ITEMS.map(({ icon: Icon, label }) => (
+                <div
+                  key={label}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#131726]/90 border border-white/10 text-sm text-slate-200 shadow-sm"
+                >
+                  <Icon className="w-4 h-4 text-[#8B9BFF] shrink-0" />
+                  <span className="whitespace-nowrap">{label}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="w-full max-w-sm flex flex-col gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setError('');
+                  setStep(1);
+                  setView('register');
+                }}
+                className="w-full min-h-[52px] px-6 py-3.5 rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] hover:brightness-110 active:scale-[0.99] transition-all text-white font-semibold text-base shadow-lg shadow-indigo-500/25 flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <span>Konto erstellen</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setError('');
+                  setView('login');
+                }}
+                className="w-full min-h-[48px] px-6 py-3 rounded-full bg-[#131726]/95 border border-white/15 hover:border-[#8B9BFF] transition-all text-slate-100 font-medium text-sm flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <LogIn className="w-4 h-4 text-[#8B9BFF]" />
+                <span>Mit E-Mail oder @benutzername anmelden</span>
+              </button>
+            </div>
+
+            <p className="mt-6 text-xs text-slate-400 flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#FBBF24]" />
+              <span>Anmeldung per E-Mail oder @benutzername · Cloud-Sync inklusive</span>
+            </p>
+          </>
+        )}
+
+        {view === 'login' && (
+          <div className="w-full max-w-md bg-[#131726]/95 border border-white/10 rounded-3xl p-6 sm:p-8 text-left shadow-2xl">
+            <div className="flex items-center justify-between mb-6">
+              <button
+                type="button"
+                onClick={() => {
+                  setError('');
+                  setView('landing');
+                }}
+                className="inline-flex items-center gap-1.5 text-sm text-slate-400 hover:text-white transition-colors min-h-[40px] px-2 -ml-2 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Zurück</span>
+              </button>
+              <span className="text-xs text-[#8B9BFF] font-medium">Anmelden</span>
+            </div>
+
+            <form onSubmit={handleLoginSubmit} className="space-y-4">
+              <div>
+                <h2 className="font-display text-xl font-bold text-white mb-1">
+                  Willkommen zurück
+                </h2>
+                <p className="text-sm text-slate-400">
+                  Melde dich mit deiner E-Mail-Adresse oder deinem @benutzernamen und deinem Passwort an.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                  E-Mail oder @benutzername
+                </label>
+                <input
+                  type="text"
+                  value={loginIdentifier}
+                  onChange={(e) => setLoginIdentifier(e.target.value)}
+                  placeholder="name@domain.de oder @benutzername"
+                  className="w-full px-4 py-3 rounded-xl bg-[#0B0E17] border border-white/12 text-white placeholder:text-slate-500 focus:outline-none focus:border-[#8B9BFF] text-sm"
+                  autoFocus
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                  Passwort
+                </label>
+                <div className="relative">
+                  <input
+                    type={showLoginPassword ? 'text' : 'password'}
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="Dein Passwort"
+                    className="w-full px-4 py-3 pr-11 rounded-xl bg-[#0B0E17] border border-white/12 text-white placeholder:text-slate-500 focus:outline-none focus:border-[#8B9BFF] text-sm"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowLoginPassword((s) => !s)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                    aria-label="Passwort anzeigen"
+                  >
+                    {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {error && <p className="text-xs text-rose-400 leading-relaxed">{error}</p>}
+
+              <button
+                type="submit"
+                disabled={submitting || authLoading}
+                className="w-full min-h-[48px] rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] disabled:opacity-60 text-white font-semibold text-sm hover:brightness-110 transition-all flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <span>{submitting || authLoading ? 'Anmeldung läuft…' : 'Anmelden'}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+
+              <p className="text-center text-xs text-slate-400 pt-1">
+                Noch kein Konto?{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError('');
+                    setStep(1);
+                    setView('register');
+                  }}
+                  className="text-[#8B9BFF] hover:underline cursor-pointer"
+                >
+                  Jetzt registrieren
+                </button>
+              </p>
+            </form>
+          </div>
+        )}
+
+        {view === 'register' && (
+          <div className="w-full max-w-md bg-[#131726]/95 border border-white/10 rounded-3xl p-6 sm:p-8 text-left shadow-2xl">
+            <div className="flex items-center justify-between mb-6">
+              <button
+                type="button"
+                onClick={() => {
+                  setError('');
+                  if (step === 1) {
+                    setView('landing');
+                  } else if (step === 3 && !resendConnected) {
+                    setStep(1);
+                  } else {
+                    setStep((prev) => (prev > 1 ? ((prev - 1) as 1 | 2) : 1));
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 text-sm text-slate-400 hover:text-white transition-colors min-h-[40px] px-2 -ml-2 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Zurück</span>
+              </button>
+
+              <div className="flex items-center gap-2">
+                {[1, 2, 3].map((idx) => (
+                  <div
+                    key={idx}
+                    className={`h-2 rounded-full transition-all ${
+                      idx === step
+                        ? 'w-7 bg-gradient-to-r from-[#6366F1] to-[#A855F7]'
+                        : idx < step
+                        ? 'w-2 bg-[#8B9BFF]'
+                        : 'w-2 bg-white/15'
+                    }`}
+                  />
+                ))}
+              </div>
+              <span className="text-xs text-slate-400 tabular-nums">Schritt {step}/3</span>
+            </div>
+
+            {step === 1 && (
+              <form onSubmit={handleStep1Next} className="space-y-4">
+                <div>
+                  <h2 className="font-display text-xl font-bold text-white mb-1">
+                    Dein StarYak-Konto
+                  </h2>
+                  <p className="text-sm text-slate-400">
+                    Registriere dich mit deiner E-Mail-Adresse, deinem persönlichen @benutzernamen und einem Passwort.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                    E-Mail-Adresse
+                  </label>
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="name@domain.de"
+                    className="w-full px-4 py-3 rounded-xl bg-[#0B0E17] border border-white/12 text-white placeholder:text-slate-500 focus:outline-none focus:border-[#8B9BFF] text-sm"
+                    autoFocus
+                    required
+                  />
+                  {resendConnected && (
+                    <p className="mt-1.5 text-[11px] text-slate-400 flex items-center gap-1.5">
+                      <Mail className="w-3 h-3 text-[#8B9BFF]" />
+                      <span>Wir senden dir zur Bestätigung einen Code per Resend.</span>
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                    Benutzername
+                  </label>
+                  <div className="flex items-center rounded-xl bg-[#0B0E17] border border-white/12 focus-within:border-[#8B9BFF] px-3.5">
+                    <AtSign className="w-4 h-4 text-[#8B9BFF] shrink-0" />
+                    <input
+                      type="text"
+                      value={username.replace(/^@+/, '')}
+                      onChange={(e) =>
+                        setUsername(e.target.value.replace(/[^a-zA-Z0-9_.]/g, '').toLowerCase())
+                      }
+                      placeholder="benutzername"
+                      maxLength={32}
+                      className="w-full py-3 pl-2 bg-transparent text-white placeholder:text-slate-500 focus:outline-none text-sm"
+                      required
+                    />
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Damit kannst du dich ebenfalls direkt mit Passwort einloggen.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                    Passwort (min. 6 Zeichen)
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Sicheres Passwort wählen"
+                      minLength={6}
+                      className="w-full px-4 py-3 pr-11 rounded-xl bg-[#0B0E17] border border-white/12 text-white placeholder:text-slate-500 focus:outline-none focus:border-[#8B9BFF] text-sm"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((s) => !s)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                      aria-label="Passwort anzeigen"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                {error && <p className="text-xs text-rose-400 leading-relaxed">{error}</p>}
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full min-h-[48px] rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] disabled:opacity-60 text-white font-semibold text-sm hover:brightness-110 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span>{submitting ? 'Wird geprüft…' : 'Weiter'}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+
+                {emailSendFailed && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError('');
+                      setEmailSendFailed(false);
+                      setStep(3);
+                    }}
+                    className="w-full min-h-[42px] rounded-full bg-[#0B0E17] border border-white/15 hover:border-[#8B9BFF] text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+                  >
+                    Ohne E-Mail-Code fortfahren
+                  </button>
+                )}
+              </form>
+            )}
+
+            {step === 2 && (
+              <form onSubmit={handleStep2Next} className="space-y-4">
+                <div>
+                  <h2 className="font-display text-xl font-bold text-white mb-1">
+                    E-Mail bestätigen
+                  </h2>
+                  <p className="text-sm text-slate-400">
+                    Gib den 6-stelligen Bestätigungscode für{' '}
+                    <span className="text-slate-200">{email}</span> ein.
+                  </p>
+                </div>
+
+                <div className="px-3.5 py-2.5 rounded-xl bg-[#6366F1]/15 border border-[#8B9BFF]/35 text-xs text-slate-200 flex items-start gap-2">
+                  <Mail className="w-4 h-4 text-[#FBBF24] shrink-0 mt-0.5" />
+                  <span>
+                    Wir haben dir einen 6-stelligen Bestätigungscode per E-Mail über Resend gesendet. Bitte prüfe auch deinen Spam-Ordner.
+                  </span>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs font-medium text-slate-300">Bestätigungscode</label>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => requestEmailVerificationCode(email.trim().toLowerCase())}
+                      className="text-xs text-[#8B9BFF] hover:underline cursor-pointer"
+                    >
+                      Neuen Code senden
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, ''))}
+                    placeholder="••••••"
+                    className="w-full px-4 py-3 rounded-xl bg-[#0B0E17] border border-white/12 text-white placeholder:text-slate-500 focus:outline-none focus:border-[#8B9BFF] text-center font-mono text-lg tracking-[0.4em]"
+                    autoFocus
+                  />
+                </div>
+
+                {error && <p className="text-xs text-rose-400">{error}</p>}
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full min-h-[48px] rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] disabled:opacity-60 text-white font-semibold text-sm hover:brightness-110 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span>{submitting ? 'Wird geprüft…' : 'Bestätigen'}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </form>
+            )}
+
+            {step === 3 && (
+              <form onSubmit={handleStep3Finish} className="space-y-4">
+                <div>
+                  <h2 className="font-display text-xl font-bold text-white mb-1">
+                    Dein StarYak-Profil
+                  </h2>
+                  <p className="text-sm text-slate-400">
+                    Konto: <span className="text-[#8B9BFF]">@{normalizeUsername(username)}</span>
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-4">
+                  <div
+                    className="w-16 h-16 rounded-full flex items-center justify-center text-white font-bold text-xl shrink-0 shadow-lg border border-white/15"
+                    style={{ backgroundColor: selectedColor }}
+                  >
+                    {selectedEmoji ||
+                      (name.trim()
+                        ? name
+                            .trim()
+                            .split(' ')
+                            .map((w) => w[0])
+                            .join('')
+                            .toUpperCase()
+                            .slice(0, 2)
+                        : 'SY')}
+                  </div>
+                  <div className="flex-1">
+                    <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                      Anzeigename
+                    </label>
+                    <input
+                      type="text"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Dein Name"
+                      className="w-full px-4 py-2.5 rounded-xl bg-[#0B0E17] border border-white/12 text-white placeholder:text-slate-500 focus:outline-none focus:border-[#8B9BFF] text-sm"
+                      autoFocus
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <span className="block text-xs font-medium text-slate-300 mb-2">
+                    Avatar-Farbe
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {AVATAR_COLORS.map((color) => (
+                      <button
+                        key={color}
+                        type="button"
+                        onClick={() => setSelectedColor(color)}
+                        className={`w-8 h-8 rounded-full flex items-center justify-center transition-transform cursor-pointer ${
+                          selectedColor === color ? 'ring-2 ring-white scale-110' : 'opacity-80 hover:opacity-100'
+                        }`}
+                        style={{ backgroundColor: color }}
+                        aria-label={`Farbe ${color}`}
+                      >
+                        {selectedColor === color && <Check className="w-4 h-4 text-white" />}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="block text-xs font-medium text-slate-300 mb-2">
+                    Optional: Avatar-Symbol
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {['', '⭐', '🦊', '🚀', '🎧', '🌿', '⚡'].map((em) => (
+                      <button
+                        key={em || 'none'}
+                        type="button"
+                        onClick={() => setSelectedEmoji(em)}
+                        className={`px-3 py-1.5 rounded-xl text-sm border transition-colors cursor-pointer ${
+                          selectedEmoji === em
+                            ? 'bg-[#6366F1]/25 border-[#8B9BFF] text-white'
+                            : 'bg-[#0B0E17] border-white/10 text-slate-300 hover:border-white/25'
+                        }`}
+                      >
+                        {em || 'Initialen'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                    Geheim-Chat PIN (4 Ziffern)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={secretPin}
+                    onChange={(e) => setSecretPin(e.target.value.replace(/[^0-9]/g, ''))}
+                    placeholder="4 Ziffern"
+                    className="w-full px-4 py-2.5 rounded-xl bg-[#0B0E17] border border-white/12 text-white font-mono tracking-widest focus:outline-none focus:border-[#8B9BFF] text-sm"
+                  />
+                </div>
+
+                {error && <p className="text-xs text-rose-400 leading-relaxed">{error}</p>}
+
+                <button
+                  type="submit"
+                  disabled={submitting || authLoading}
+                  className="w-full min-h-[48px] rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] disabled:opacity-60 text-white font-semibold text-sm hover:brightness-110 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span>{submitting || authLoading ? 'Konto wird erstellt…' : 'Loschatten'}</span>
+                  <Sparkles className="w-4 h-4 text-[#FBBF24]" />
+                </button>
+              </form>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

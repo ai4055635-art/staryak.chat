@@ -1,0 +1,378 @@
+{
+  "entities": {
+    "UserProfileDoc": {
+      "title": "UserProfileDoc",
+      "description": "Private StarYak Chat profile, preferences, and Secret Vault PIN owned strictly by the authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "username": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "contact": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "avatarInitials": {
+          "type": "string",
+          "maxLength": 4
+        },
+        "avatarColor": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "avatarEmoji": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "workspace": {
+          "type": "string",
+          "enum": ["Privat", "Arbeit"]
+        },
+        "ghostMode": {
+          "type": "boolean"
+        },
+        "secretPin": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4,
+          "pattern": "^[0-9]{4}$"
+        },
+        "onboarded": {
+          "type": "boolean"
+        },
+        "aiTone": {
+          "type": "string",
+          "enum": ["locker", "sachlich", "kreativ"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "username",
+        "contact",
+        "avatarInitials",
+        "avatarColor",
+        "workspace",
+        "ghostMode",
+        "secretPin",
+        "onboarded",
+        "aiTone",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatThreadDoc": {
+      "title": "ChatThreadDoc",
+      "description": "Metadata, folder, Sternzettel note, and state of a user-owned StarYak chat thread.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "initials": {
+          "type": "string",
+          "maxLength": 4
+        },
+        "avatarColor": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "isGroup": {
+          "type": "boolean"
+        },
+        "isChannel": {
+          "type": "boolean"
+        },
+        "isStarred": {
+          "type": "boolean"
+        },
+        "isMuted": {
+          "type": "boolean"
+        },
+        "isArchived": {
+          "type": "boolean"
+        },
+        "isLocked": {
+          "type": "boolean"
+        },
+        "folder": {
+          "type": "string",
+          "enum": ["Privat", "Arbeit", "Familie", "Kanäle"]
+        },
+        "unreadCount": {
+          "type": "number"
+        },
+        "lastPreview": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "lastTime": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "lastTimestamp": {
+          "type": "number"
+        },
+        "statusText": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "accentColor": {
+          "type": "string",
+          "enum": ["indigo", "emerald", "amber", "rose", "sky"]
+        },
+        "disappearingTimer": {
+          "type": "string",
+          "enum": ["off", "24h", "7d", "90d"]
+        },
+        "participants": {
+          "type": "array"
+        },
+        "starNote": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "initials",
+        "avatarColor",
+        "isGroup",
+        "isChannel",
+        "isStarred",
+        "isMuted",
+        "isArchived",
+        "isLocked",
+        "folder",
+        "unreadCount",
+        "lastPreview",
+        "lastTime",
+        "lastTimestamp",
+        "statusText",
+        "accentColor",
+        "disappearingTimer",
+        "participants",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessageDoc": {
+      "title": "ChatMessageDoc",
+      "description": "A single message (text, voice metadata, image metadata, location, poll, event, expense, or system) in a chat thread.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chatId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "senderName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "isMe": {
+          "type": "boolean"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["text", "voice", "image", "location", "poll", "event", "expense", "system"]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "time": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "timestamp": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["sent", "delivered", "read"]
+        },
+        "deletedForAll": {
+          "type": "boolean"
+        },
+        "translatedText": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "reminderText": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "disappearing": {
+          "type": "boolean"
+        },
+        "replyTo": {
+          "type": "object"
+        },
+        "reactions": {
+          "type": "object"
+        },
+        "voice": {
+          "type": "object"
+        },
+        "media": {
+          "type": "object"
+        },
+        "location": {
+          "type": "object"
+        },
+        "poll": {
+          "type": "object"
+        },
+        "event": {
+          "type": "object"
+        },
+        "expense": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "chatId",
+        "senderId",
+        "senderName",
+        "isMe",
+        "type",
+        "text",
+        "time",
+        "timestamp",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "YakiMessageDoc": {
+      "title": "YakiMessageDoc",
+      "description": "A message in the user's private Yaki AI assistant conversation.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "assistant"]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "time": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "role", "text", "time", "createdAt"]
+    },
+    "UsernameLookupDoc": {
+      "title": "UsernameLookupDoc",
+      "description": "Maps unique lowercase @username handles to Firebase UID and login email for username+password sign-in.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_.]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "username", "email", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfileDoc" },
+      "description": "User-owned StarYak profile and private settings."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameLookupDoc" },
+      "description": "Unique @username handle lookup for username+password authentication."
+    },
+    "/users/{userId}/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatThreadDoc" },
+      "description": "Chat threads owned by the user."
+    },
+    "/users/{userId}/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessageDoc" },
+      "description": "Messages belonging to a specific user-owned chat thread."
+    },
+    "/users/{userId}/yakiMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/YakiMessageDoc" },
+      "description": "Yaki AI assistant messages owned by the user."
+    }
+  }
+}
