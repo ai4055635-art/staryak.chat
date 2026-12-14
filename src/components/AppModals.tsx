@@ -22,6 +22,7 @@ import {
   Send,
   Cloud,
   LogOut,
+  RefreshCw,
 } from 'lucide-react';
 import { ChatThread, FolderName, StarYakStore, UserProfile } from '../types';
 import {
@@ -29,6 +30,12 @@ import {
   formatVoiceDuration,
   importEncryptedBackup,
 } from '../utils/staryakUtils';
+import {
+  EmailServerStatus,
+  fetchEmailServerStatus,
+  postEmailApi,
+  reconnectEmailServer,
+} from '../utils/emailClient';
 
 // 1. SECRET VAULT MODAL (PIN-protected Geheim-Chat-Ordner)
 interface SecretVaultModalProps {
@@ -665,21 +672,19 @@ export const QRCodeModal: React.FC<QRCodeModalProps> = ({
     setSendingInvite(true);
     setInviteFeedback(null);
     try {
-      const res = await fetch('/api/email/invite', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const { ok, data } = await postEmailApi<{ sent?: boolean; error?: string }>(
+        '/api/email/invite',
+        {
           toEmail: trimmed,
           senderName: profile.name || 'StarYak Nutzer',
           senderEmail: profile.contact.includes('@') ? profile.contact : undefined,
           inviteUrl: inviteLink,
-        }),
-      });
-      const data = (await res.json()) as { sent?: boolean; error?: string };
-      if (!res.ok || !data.sent) {
+        }
+      );
+      if (!ok || !data?.sent) {
         setInviteFeedback({
           ok: false,
-          msg: data.error || 'Einladung konnte nicht gesendet werden.',
+          msg: data?.error || 'Einladung konnte nicht gesendet werden.',
         });
       } else {
         setInviteFeedback({
@@ -830,51 +835,85 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [username, setUsername] = useState(store.profile.username || '');
   const [pin, setPin] = useState(store.profile.secretPin);
   const [backupPass, setBackupPass] = useState('');
-  const [statusMsg, setStatusMsg] = useState('');
-  const [resendStatus, setResendStatus] = useState<{ connected: boolean; fromEmail: string } | null>(
-    null
-  );
+  const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [resendStatus, setResendStatus] = useState<EmailServerStatus | null>(null);
+  const [checkingMailServer, setCheckingMailServer] = useState(true);
   const [testEmail, setTestEmail] = useState(
     store.profile.contact.includes('@') ? store.profile.contact : cloudUser?.email || ''
   );
   const [sendingTestMail, setSendingTestMail] = useState(false);
   const importRef = useRef<HTMLInputElement | null>(null);
 
+  const checkMailConnection = async (isManualReconnect = false) => {
+    setCheckingMailServer(true);
+    try {
+      const status = isManualReconnect
+        ? await reconnectEmailServer()
+        : await fetchEmailServerStatus(true);
+      setResendStatus(status);
+      if (isManualReconnect) {
+        if (status.connected && status.reachable) {
+          setStatusMsg({
+            ok: true,
+            text: `Verbindung zum Mail-Server aktiv (${status.fromEmail}).`,
+          });
+        } else {
+          setStatusMsg({
+            ok: false,
+            text: status.error || 'Mail-Server antwortet aktuell nicht.',
+          });
+        }
+      }
+    } catch (err) {
+      setResendStatus(null);
+      if (isManualReconnect) {
+        setStatusMsg({
+          ok: false,
+          text:
+            err instanceof Error
+              ? err.message
+              : 'Verbindung zum E-Mail-Server fehlgeschlagen.',
+        });
+      }
+    } finally {
+      setCheckingMailServer(false);
+    }
+  };
+
   useEffect(() => {
-    fetch('/api/email/status')
-      .then((r) => r.json())
-      .then((d: { connected?: boolean; fromEmail?: string }) =>
-        setResendStatus({
-          connected: Boolean(d.connected),
-          fromEmail: d.fromEmail || 'onboarding@resend.dev',
-        })
-      )
-      .catch(() => setResendStatus(null));
+    checkMailConnection(false);
   }, []);
 
   const handleSendTestEmail = async () => {
     if (!testEmail.trim() || sendingTestMail) return;
     setSendingTestMail(true);
-    setStatusMsg('');
+    setStatusMsg(null);
     try {
-      const res = await fetch('/api/email/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const { ok, data } = await postEmailApi<{ sent?: boolean; error?: string }>(
+        '/api/email/send',
+        {
           toEmail: testEmail.trim(),
           subject: 'StarYak Chat – Resend E-Mail-Test erfolgreich',
           bodyText: `Hallo ${store.profile.name || 'StarYak-Nutzer'},\n\ndeine Resend E-Mail-Anbindung in StarYak Chat funktioniert einwandfrei!`,
           senderName: store.profile.name || 'StarYak Chat',
-        }),
-      });
-      const data = (await res.json()) as { sent?: boolean; error?: string };
-      if (!res.ok || !data.sent) {
-        setStatusMsg(data.error || 'Test-E-Mail fehlgeschlagen.');
+        }
+      );
+      if (!ok || !data?.sent) {
+        setStatusMsg({
+          ok: false,
+          text: data?.error || 'Test-E-Mail fehlgeschlagen.',
+        });
       } else {
-        setStatusMsg(`Test-E-Mail erfolgreich an ${testEmail.trim()} gesendet!`);
+        setStatusMsg({
+          ok: true,
+          text: `Test-E-Mail erfolgreich an ${testEmail.trim()} gesendet!`,
+        });
       }
     } catch {
-      setStatusMsg('Verbindung zum E-Mail-Server fehlgeschlagen.');
+      setStatusMsg({
+        ok: false,
+        text: 'Verbindung zum E-Mail-Server fehlgeschlagen. Bitte klicke auf „Neu verbinden“.',
+      });
     } finally {
       setSendingTestMail(false);
     }
@@ -896,7 +935,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         .slice(0, 2),
       secretPin: cleanedPin.length === 4 ? cleanedPin : store.profile.secretPin,
     });
-    setStatusMsg('Einstellungen gespeichert.');
+    setStatusMsg({ ok: true, text: 'Einstellungen gespeichert.' });
   };
 
   const handleExport = async () => {
@@ -911,9 +950,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      setStatusMsg('Verschlüsseltes JSON-Backup heruntergeladen.');
+      setStatusMsg({ ok: true, text: 'Verschlüsseltes JSON-Backup heruntergeladen.' });
     } catch {
-      setStatusMsg('Export fehlgeschlagen.');
+      setStatusMsg({ ok: false, text: 'Export fehlgeschlagen.' });
     }
   };
 
@@ -926,9 +965,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         const text = String(reader.result || '');
         const restored = await importEncryptedBackup(text, backupPass || 'staryak');
         onRestoreStore(restored);
-        setStatusMsg('Backup erfolgreich wiederhergestellt!');
+        setStatusMsg({ ok: true, text: 'Backup erfolgreich wiederhergestellt!' });
       } catch {
-        setStatusMsg('Import fehlgeschlagen: Passwort oder Datei prüfen.');
+        setStatusMsg({ ok: false, text: 'Import fehlgeschlagen: Passwort oder Datei prüfen.' });
       }
     };
     reader.readAsText(file);
@@ -1048,19 +1087,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <Mail className="w-4 h-4 text-[#FBBF24]" />
               <span>E-Mail-Versand (Resend)</span>
             </p>
-            <span
-              className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
-                resendStatus?.connected
-                  ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/30'
-                  : 'bg-amber-500/15 text-amber-300 border border-amber-400/30'
-              }`}
-            >
-              {resendStatus?.connected ? 'Aktiv' : 'Schlüssel fehlt'}
-            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={checkingMailServer}
+                onClick={() => checkMailConnection(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#131726] border border-white/12 hover:border-[#8B9BFF] text-[11px] text-slate-200 cursor-pointer disabled:opacity-50"
+                title="Verbindung zum Mail-Server erneut prüfen"
+              >
+                <RefreshCw
+                  className={`w-3 h-3 text-[#8B9BFF] ${checkingMailServer ? 'animate-spin' : ''}`}
+                />
+                <span>{checkingMailServer ? 'Prüft…' : 'Neu verbinden'}</span>
+              </button>
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
+                  checkingMailServer
+                    ? 'bg-slate-500/15 text-slate-300 border border-white/10'
+                    : resendStatus?.connected && resendStatus?.reachable
+                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/30'
+                    : 'bg-rose-500/15 text-rose-300 border border-rose-400/30'
+                }`}
+              >
+                {checkingMailServer
+                  ? 'Prüfe…'
+                  : resendStatus === null
+                  ? 'Getrennt'
+                  : !resendStatus.connected
+                  ? 'Schlüssel fehlt'
+                  : resendStatus.reachable
+                  ? 'Verbunden'
+                  : 'Nicht erreichbar'}
+              </span>
+            </div>
           </div>
           <p className="text-xs text-slate-400">
-            Absender: <span className="text-slate-300">{resendStatus?.fromEmail || 'onboarding@resend.dev'}</span>
+            Absender:{' '}
+            <span className="text-slate-300">
+              {resendStatus?.fromEmail || 'no-reply@staryak.chat'}
+            </span>
+            {resendStatus?.domainVerified === true && (
+              <span className="ml-2 text-emerald-400">· Domain verifiziert</span>
+            )}
           </p>
+          {resendStatus?.error && (
+            <p className="text-[11px] text-rose-400">{resendStatus.error}</p>
+          )}
           <div className="flex gap-2">
             <input
               type="email"
@@ -1133,7 +1205,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {statusMsg && (
-          <p className="text-xs text-emerald-400 font-medium">{statusMsg}</p>
+          <p
+            className={`text-xs font-medium ${
+              statusMsg.ok ? 'text-emerald-400' : 'text-rose-400'
+            }`}
+          >
+            {statusMsg.text}
+          </p>
         )}
 
         <div className="pt-2 border-t border-white/8 flex items-center justify-between">
@@ -1141,7 +1219,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             type="button"
             onClick={() => {
               onResetData();
-              setStatusMsg('Lokale Daten zurückgesetzt.');
+              setStatusMsg({ ok: true, text: 'Lokale Daten zurückgesetzt.' });
             }}
             className="text-xs text-rose-400 hover:underline cursor-pointer"
           >

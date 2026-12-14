@@ -22,6 +22,7 @@ import {
   isValidUsernameFormat,
   normalizeUsername,
 } from '../services/firestoreSync';
+import { fetchEmailServerStatus, postEmailApi } from '../utils/emailClient';
 
 export interface RegisterAccountPayload {
   email: string;
@@ -91,30 +92,28 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
   const [emailSendFailed, setEmailSendFailed] = useState(false);
 
   useEffect(() => {
-    fetch('/api/email/status')
-      .then((r) => r.json())
-      .then((d: { connected?: boolean }) => setResendConnected(Boolean(d.connected)))
+    fetchEmailServerStatus(false)
+      .then((d) => setResendConnected(d.connected))
       .catch(() => setResendConnected(false));
   }, []);
 
   const requestEmailVerificationCode = async (targetEmail: string): Promise<'sent' | 'not_configured' | 'error'> => {
     try {
-      const res = await fetch('/api/auth/request-code', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contact: targetEmail }),
-      });
-      if (res.status === 503) {
+      const { ok, status, data } = await postEmailApi<{ sent?: boolean; error?: string }>(
+        '/api/auth/request-code',
+        { contact: targetEmail }
+      );
+      if (status === 503) {
         return 'not_configured';
       }
-      const data = (await res.json()) as { sent?: boolean; error?: string };
-      if (!res.ok || !data.sent) {
-        setError(data.error || 'Bestätigungscode konnte nicht gesendet werden.');
+      if (!ok || !data?.sent) {
+        setError(data?.error || 'Bestätigungscode konnte nicht gesendet werden.');
         return 'error';
       }
       return 'sent';
     } catch {
-      return 'not_configured';
+      setError('Mail-Server vorübergehend nicht erreichbar. Du kannst ohne Code fortfahren.');
+      return 'error';
     }
   };
 
@@ -167,7 +166,18 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
         return;
       }
 
-      if (resendConnected) {
+      let isMailConnected = resendConnected;
+      if (!isMailConnected) {
+        try {
+          const st = await fetchEmailServerStatus(false);
+          isMailConnected = st.connected;
+          setResendConnected(st.connected);
+        } catch {
+          isMailConnected = false;
+        }
+      }
+
+      if (isMailConnected) {
         const result = await requestEmailVerificationCode(trimmedEmail);
         if (result === 'error') {
           setEmailSendFailed(true);
@@ -198,14 +208,12 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
     setSubmitting(true);
     setError('');
     try {
-      const res = await fetch('/api/auth/verify-code', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contact: email.trim().toLowerCase(), code: cleaned }),
-      });
-      const data = (await res.json()) as { verified?: boolean; error?: string };
-      if (!res.ok || !data.verified) {
-        setError(data.error || 'Der Bestätigungscode ist ungültig.');
+      const { ok, data } = await postEmailApi<{ verified?: boolean; error?: string }>(
+        '/api/auth/verify-code',
+        { contact: email.trim().toLowerCase(), code: cleaned }
+      );
+      if (!ok || !data?.verified) {
+        setError(data?.error || 'Der Bestätigungscode ist ungültig.');
         return;
       }
       setStep(3);

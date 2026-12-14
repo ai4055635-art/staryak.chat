@@ -16,9 +16,86 @@ const otpStore = new Map<string, { code: string; expiresAt: number }>();
 function getResendConfig(): { apiKey: string | null; fromEmail: string } {
   const rawKey = process.env.RESEND_API_KEY?.trim();
   const apiKey = rawKey && rawKey !== 'MY_RESEND_API_KEY' ? rawKey : null;
+  const rawFrom = process.env.RESEND_FROM_EMAIL?.trim();
   const fromEmail =
-    process.env.RESEND_FROM_EMAIL?.trim() || 'StarYak Chat <onboarding@resend.dev>';
+    rawFrom && rawFrom !== 'MY_RESEND_FROM_EMAIL'
+      ? rawFrom
+      : 'StarYak Chat <onboarding@resend.dev>';
   return { apiKey, fromEmail };
+}
+
+function extractEmailDomain(address: string): string {
+  const match = address.match(/<([^>]+)>/);
+  const emailOnly = (match ? match[1] : address).trim();
+  const atIndex = emailOnly.lastIndexOf('@');
+  return atIndex >= 0 ? emailOnly.slice(atIndex + 1).toLowerCase() : '';
+}
+
+async function verifyResendConnection(): Promise<{
+  connected: boolean;
+  reachable: boolean;
+  fromEmail: string;
+  domainVerified: boolean;
+  error?: string;
+}> {
+  const { apiKey, fromEmail } = getResendConfig();
+  if (!apiKey) {
+    return {
+      connected: false,
+      reachable: false,
+      fromEmail,
+      domainVerified: false,
+      error: 'RESEND_API_KEY ist nicht hinterlegt.',
+    };
+  }
+
+  try {
+    const res = await fetch('https://api.resend.com/domains', {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as { message?: string };
+      return {
+        connected: false,
+        reachable: res.status < 500,
+        fromEmail,
+        domainVerified: false,
+        error: errBody.message || `Resend API antwortete mit HTTP ${res.status}`,
+      };
+    }
+
+    const payload = (await res.json().catch(() => ({}))) as {
+      data?: Array<{ name?: string; status?: string }>;
+    };
+    const senderDomain = extractEmailDomain(fromEmail);
+    const isResendSandbox = senderDomain === 'resend.dev';
+    const matchedDomain = payload.data?.find(
+      (d) => d.name?.toLowerCase() === senderDomain
+    );
+    const domainVerified = isResendSandbox
+      ? true
+      : matchedDomain?.status === 'verified';
+
+    return {
+      connected: true,
+      reachable: true,
+      fromEmail,
+      domainVerified,
+    };
+  } catch (err) {
+    return {
+      connected: true,
+      reachable: false,
+      fromEmail,
+      domainVerified: false,
+      error: err instanceof Error ? err.message : 'Mail-Server vorübergehend nicht erreichbar.',
+    };
+  }
 }
 
 function escapeHtml(input: string): string {
@@ -48,39 +125,64 @@ async function sendResendEmail(params: {
     );
   }
 
-  const response = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from: fromEmail,
-      to: [params.to.trim()],
-      subject: params.subject,
-      html: params.html,
-      text: params.text,
-      ...(params.replyTo && isValidEmail(params.replyTo)
-        ? { reply_to: params.replyTo.trim() }
-        : {}),
-    }),
+  const requestBody = JSON.stringify({
+    from: fromEmail,
+    to: [params.to.trim()],
+    subject: params.subject,
+    html: params.html,
+    text: params.text,
+    ...(params.replyTo && isValidEmail(params.replyTo)
+      ? { reply_to: params.replyTo.trim() }
+      : {}),
   });
 
-  const data = (await response.json().catch(() => ({}))) as {
-    id?: string;
-    message?: string;
-    error?: { message?: string } | string;
-  };
+  let lastError: Error | null = null;
 
-  if (!response.ok || !data.id) {
-    const detail =
-      data.message ||
-      (typeof data.error === 'string' ? data.error : data.error?.message) ||
-      `HTTP ${response.status}`;
-    throw new Error(`Resend-Versand fehlgeschlagen: ${detail}`);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: requestBody,
+        signal: AbortSignal.timeout(12000),
+      });
+
+      const data = (await response.json().catch(() => ({}))) as {
+        id?: string;
+        message?: string;
+        error?: { message?: string } | string;
+      };
+
+      if (response.ok && data.id) {
+        return { id: data.id };
+      }
+
+      const detail =
+        data.message ||
+        (typeof data.error === 'string' ? data.error : data.error?.message) ||
+        `HTTP ${response.status}`;
+
+      // Retry once on transient Resend 5xx/rate-limit errors
+      if ((response.status >= 500 || response.status === 429) && attempt === 0) {
+        await new Promise((r) => setTimeout(r, 450));
+        continue;
+      }
+
+      throw new Error(`Resend-Versand fehlgeschlagen: ${detail}`);
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error('Unbekannter Fehler beim Mail-Versand');
+      if (attempt === 0 && !lastError.message.startsWith('Resend-Versand fehlgeschlagen:')) {
+        await new Promise((r) => setTimeout(r, 450));
+        continue;
+      }
+      throw lastError;
+    }
   }
 
-  return { id: data.id };
+  throw lastError || new Error('Resend-Versand fehlgeschlagen.');
 }
 
 function buildStarYakEmailHtml(title: string, bodyHtml: string): string {
@@ -130,17 +232,34 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '15mb' }));
 
+  app.get('/api/health', (_req, res) => {
+    const { apiKey } = getResendConfig();
+    res.json({ ok: true, emailConfigured: Boolean(apiKey) });
+  });
+
   app.get('/api/yaki/status', (_req, res) => {
     const ai = getGeminiClient();
     res.json({ connected: Boolean(ai) });
   });
 
-  app.get('/api/email/status', (_req, res) => {
+  app.get('/api/email/status', async (req, res) => {
+    const verify = req.query.verify === '1' || req.query.verify === 'true';
+    if (verify) {
+      const live = await verifyResendConnection();
+      res.json(live);
+      return;
+    }
     const { apiKey, fromEmail } = getResendConfig();
     res.json({
       connected: Boolean(apiKey),
+      reachable: Boolean(apiKey),
       fromEmail,
     });
+  });
+
+  app.post('/api/email/reconnect', async (_req, res) => {
+    const live = await verifyResendConnection();
+    res.status(live.connected && live.reachable ? 200 : 503).json(live);
   });
 
   // Real 6-digit email OTP request & verification via Resend

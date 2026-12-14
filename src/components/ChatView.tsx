@@ -48,6 +48,7 @@ import {
   formatTimeNow,
   formatVoiceDuration,
 } from '../utils/staryakUtils';
+import { postEmailApi } from '../utils/emailClient';
 
 interface ChatViewProps {
   chat: ChatThread;
@@ -756,10 +757,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
     if (!emailTo.trim() || emailSending) return;
     setEmailSending(true);
     try {
-      const res = await fetch('/api/email/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const { ok, data } = await postEmailApi<{ sent?: boolean; error?: string }>(
+        '/api/email/send',
+        {
           toEmail: emailTo.trim(),
           subject: emailSubject.trim(),
           bodyText: emailBody.trim(),
@@ -773,11 +773,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   location: emailModalMsg.event.location,
                 }
               : undefined,
-        }),
-      });
-      const data = (await res.json()) as { sent?: boolean; error?: string };
-      if (!res.ok || !data.sent) {
-        onNotify(data.error || 'E-Mail konnte nicht über Resend gesendet werden.');
+        }
+      );
+      if (!ok || !data?.sent) {
+        onNotify(data?.error || 'E-Mail konnte nicht über Resend gesendet werden.');
       } else {
         onNotify(`E-Mail per Resend an ${emailTo.trim()} gesendet.`);
         setEmailModalMsg(null);
