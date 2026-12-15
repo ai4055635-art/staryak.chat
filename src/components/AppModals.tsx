@@ -23,6 +23,7 @@ import {
   Cloud,
   LogOut,
   RefreshCw,
+  Scale,
 } from 'lucide-react';
 import { ChatThread, FolderName, StarYakStore, UserProfile } from '../types';
 import {
@@ -1224,6 +1225,135 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             type="button"
             onClick={onClose}
             className="px-4 py-2 rounded-full bg-white/10 text-xs text-white hover:bg-white/15 cursor-pointer"
+          >
+            Schließen
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 6. IMPRESSUM MODAL (§ 5 DDG)
+interface ImpressumModalProps {
+  onClose: () => void;
+}
+
+export const ImpressumModal: React.FC<ImpressumModalProps> = ({ onClose }) => {
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-lg bg-[#131726] border border-white/12 rounded-3xl p-6 shadow-2xl max-h-[88vh] overflow-y-auto space-y-4 text-left"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
+          <h3 className="font-display font-bold text-lg text-white flex items-center gap-2">
+            <Scale className="w-5 h-5 text-[#8B9BFF] shrink-0" />
+            <span>Impressum – Angaben gemäß § 5 DDG</span>
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Impressum schließen"
+            className="p-1.5 rounded-full hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="space-y-4 text-sm text-slate-300 leading-relaxed">
+          <section className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/8 space-y-1">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-[#FBBF24]">
+              Anbieter
+            </h4>
+            <p className="text-white font-medium">
+              StarYak Studios Entwicklungen – Apps, Software &amp; Mehr
+            </p>
+            <p>Alessio Leone</p>
+            <p>Watzmannstr. 20</p>
+            <p>90471 Nürnberg</p>
+            <p>Deutschland</p>
+          </section>
+
+          <section className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/8 space-y-1">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-[#FBBF24]">
+              Kontakt
+            </h4>
+            <p>
+              E-Mail:{' '}
+              <a
+                href="mailto:support@sseasum.eu"
+                className="text-[#8B9BFF] hover:underline"
+              >
+                support@sseasum.eu
+              </a>
+            </p>
+            <p>
+              Telefon:{' '}
+              <a
+                href="tel:+4922194899503"
+                className="text-[#8B9BFF] hover:underline"
+              >
+                0221 94899503
+              </a>
+            </p>
+            <p>
+              Website:{' '}
+              <a
+                href="https://www.sseasum.eu"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[#8B9BFF] hover:underline"
+              >
+                www.sseasum.eu
+              </a>
+            </p>
+          </section>
+
+          <section className="space-y-1">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-[#8B9BFF]">
+              Haftung für Inhalte
+            </h4>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Als Diensteanbieter sind wir für eigene Inhalte auf diesen Seiten nach den
+              allgemeinen Gesetzen verantwortlich. Wir sind jedoch nicht verpflichtet,
+              übermittelte oder gespeicherte fremde Informationen zu überwachen oder nach
+              Umständen zu forschen, die auf eine rechtswidrige Tätigkeit hinweisen.
+              Verpflichtungen zur Entfernung oder Sperrung der Nutzung von Informationen nach
+              den allgemeinen Gesetzen bleiben hiervon unberührt.
+            </p>
+          </section>
+
+          <section className="space-y-1">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-[#8B9BFF]">
+              Verbraucherstreitbeilegung
+            </h4>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Wir sind nicht bereit oder verpflichtet, an Streitbeilegungsverfahren vor einer
+              Verbraucherschlichtungsstelle teilzunehmen.
+            </p>
+          </section>
+
+          <section className="space-y-1">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-[#8B9BFF]">
+              Haftung für Links
+            </h4>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Für die Inhalte externer Links ist ausschließlich der jeweilige Anbieter oder
+              Betreiber verantwortlich. Zum Zeitpunkt der Verlinkung waren keine
+              rechtswidrigen Inhalte erkennbar.
+            </p>
+          </section>
+        </div>
+
+        <div className="pt-2 border-t border-white/8 flex justify-end">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-5 py-2 rounded-full bg-white/10 hover:bg-white/15 text-xs text-white font-medium cursor-pointer"
           >
             Schließen
           </button>

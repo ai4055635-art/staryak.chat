@@ -52,6 +52,7 @@ import { ChatView } from './components/ChatView';
 import { YakiView } from './components/YakiView';
 import {
   CallModal,
+  ImpressumModal,
   NewChatModal,
   QRCodeModal,
   SecretVaultModal,
@@ -98,6 +99,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showQR, setShowQR] = useState(false);
   const [showVault, setShowVault] = useState(false);
+  const [showImpressum, setShowImpressum] = useState(false);
   const [activeCall, setActiveCall] = useState<{
     chatId: string;
     mode: 'audio' | 'video';
@@ -625,6 +627,7 @@ export default function App() {
           onOpenSettings={() => setShowSettings(true)}
           onOpenQR={() => setShowQR(true)}
           onOpenSecretVault={() => setShowVault(true)}
+          onOpenImpressum={() => setShowImpressum(true)}
           onBackToLanding={() => updateProfile({ onboarded: false })}
           onToggleWorkspace={(mode: WorkspaceMode) => {
             updateProfile({ workspace: mode });
@@ -762,6 +765,17 @@ export default function App() {
                 <span>Geheim-Chats</span>
               </button>
             </div>
+            <footer className="mt-10 text-xs text-slate-500 flex items-center gap-2">
+              <span>StarYak Studios Entwicklungen</span>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => setShowImpressum(true)}
+                className="text-slate-400 hover:text-[#8B9BFF] hover:underline cursor-pointer"
+              >
+                Impressum
+              </button>
+            </footer>
           </div>
         )}
       </main>
@@ -883,6 +897,10 @@ export default function App() {
             notify('Audio-Nachricht im Chat hinterlassen.');
           }}
         />
+      )}
+
+      {showImpressum && (
+        <ImpressumModal onClose={() => setShowImpressum(false)} />
       )}
     </div>
   );

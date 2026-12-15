@@ -38,6 +38,7 @@ interface ChatSidebarProps {
   onOpenSettings: () => void;
   onOpenQR: () => void;
   onOpenSecretVault: () => void;
+  onOpenImpressum: () => void;
   onBackToLanding: () => void;
   onToggleWorkspace: (mode: WorkspaceMode) => void;
   onToggleGhostMode: () => void;
@@ -68,6 +69,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
   onOpenSettings,
   onOpenQR,
   onOpenSecretVault,
+  onOpenImpressum,
   onBackToLanding,
   onToggleWorkspace,
   onToggleGhostMode,
@@ -588,12 +590,23 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
         )}
       </div>
 
-      {/* Bottom Tip matching Screenshot 2 */}
-      <div className="px-4 py-2.5 text-center border-t border-white/6 shrink-0">
+      {/* Bottom Tip & Footer Impressum */}
+      <footer className="px-4 py-2.5 text-center border-t border-white/6 shrink-0 space-y-1">
         <p className="text-[11px] text-slate-500 leading-snug">
           Tipp: Halte einen Chat gedrückt (oder Rechtsklick) für Stern, Stumm und Archiv.
         </p>
-      </div>
+        <div className="flex items-center justify-center gap-2 text-[11px] text-slate-500">
+          <span>StarYak Studios</span>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={onOpenImpressum}
+            className="text-slate-400 hover:text-[#8B9BFF] hover:underline cursor-pointer"
+          >
+            Impressum
+          </button>
+        </div>
+      </footer>
 
       {/* Context Menu */}
       {contextMenu && contextChat && (

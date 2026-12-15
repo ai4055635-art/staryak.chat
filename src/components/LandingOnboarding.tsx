@@ -27,6 +27,7 @@ import {
   reloadAndCheckEmailVerified,
   sendFirebaseVerificationEmail,
 } from '../services/firebaseEmail';
+import { ImpressumModal } from './AppModals';
 
 export interface RegisterAccountPayload {
   email: string;
@@ -103,6 +104,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
   const [selectedEmoji, setSelectedEmoji] = useState<string>('');
   const [error, setError] = useState('');
   const [verificationStatus, setVerificationStatus] = useState('');
+  const [showImpressum, setShowImpressum] = useState(false);
 
   useEffect(() => {
     if (awaitingEmailVerification) {
@@ -758,6 +760,20 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
           </div>
         )}
       </div>
+
+      <footer className="mt-10 pt-4 border-t border-white/8 w-full max-w-md flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-slate-400 relative z-10">
+        <span>© {new Date().getFullYear()} StarYak Studios Entwicklungen</span>
+        <span aria-hidden="true" className="text-slate-600">·</span>
+        <button
+          type="button"
+          onClick={() => setShowImpressum(true)}
+          className="text-slate-300 hover:text-[#8B9BFF] underline-offset-4 hover:underline transition-colors cursor-pointer"
+        >
+          Impressum
+        </button>
+      </footer>
+
+      {showImpressum && <ImpressumModal onClose={() => setShowImpressum(false)} />}
     </div>
   );
 };
