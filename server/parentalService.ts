@@ -1,0 +1,547 @@
+import * as crypto from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import {
+  calculateExactAge,
+  isDisposableEmail,
+} from '../src/utils/ageAndEmail';
+
+export interface ApiRequestLike {
+  method?: string;
+  headers: Record<string, string | string[] | undefined>;
+  body?: unknown;
+  query?: Record<string, unknown>;
+}
+
+export interface ApiResponseLike {
+  status: (code: number) => ApiResponseLike;
+  json: (payload: unknown) => void;
+  setHeader?: (name: string, value: string) => void;
+}
+
+interface SignedOtpChallengePayload {
+  uid: string;
+  childUsername: string;
+  childEmail: string;
+  parentEmail: string;
+  exp: number;
+  nonce: string;
+  otpDigest: string;
+}
+
+const OTP_TTL_MS = 15 * 60 * 1000;
+const MAX_OTP_ATTEMPTS = 5;
+const EPHEMERAL_SIGNING_KEY = crypto.randomBytes(32);
+
+const latestChallengeByUid = new Map<string, string>();
+const failedAttemptsByNonce = new Map<string, number>();
+const consumedNonces = new Set<string>();
+
+let firebaseAuthOnlyApp: ReturnType<typeof initializeApp> | null = null;
+
+function getFirebaseProjectId(): string {
+  try {
+    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    const raw = fs.readFileSync(configPath, 'utf8');
+    const parsed = JSON.parse(raw) as { projectId?: string };
+    if (parsed.projectId) return parsed.projectId;
+  } catch {
+    // Fallback to env var if running in isolated serverless directory
+  }
+  return process.env.FIREBASE_PROJECT_ID || 'gen-lang-client-0455312612';
+}
+
+function getFirebaseTokenVerifier() {
+  if (!firebaseAuthOnlyApp) {
+    const projectId = getFirebaseProjectId();
+    firebaseAuthOnlyApp = getApps().length
+      ? getApp()
+      : initializeApp({ projectId });
+  }
+  return getAuth(firebaseAuthOnlyApp);
+}
+
+function getHeader(req: ApiRequestLike, name: string): string {
+  const val = req.headers[name.toLowerCase()] ?? req.headers[name];
+  if (Array.isArray(val)) return String(val[0] || '').trim();
+  return typeof val === 'string' ? val.trim() : '';
+}
+
+async function verifyBearerFirebaseToken(
+  req: ApiRequestLike
+): Promise<{ uid: string; email?: string } | null> {
+  const rawAuth = getHeader(req, 'authorization');
+  if (!rawAuth.startsWith('Bearer ')) return null;
+  const idToken = rawAuth.slice('Bearer '.length).trim();
+  if (!idToken) return null;
+  try {
+    // verifyIdToken() without checkRevoked requires zero IAM permissions
+    const decoded = await getFirebaseTokenVerifier().verifyIdToken(idToken);
+    return {
+      uid: decoded.uid,
+      email: decoded.email,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function getSigningSecret(): string | Buffer {
+  const configured =
+    process.env.PARENT_OTP_SECRET?.trim() || process.env.PARENT_TOKEN_SECRET?.trim();
+  return configured && configured.length >= 16 ? configured : EPHEMERAL_SIGNING_KEY;
+}
+
+function computeOtpDigest(params: {
+  uid: string;
+  parentEmail: string;
+  nonce: string;
+  exp: number;
+  otp: string;
+}): string {
+  return crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(
+      `${params.uid}:${params.parentEmail}:${params.nonce}:${params.exp}:${params.otp}`,
+      'utf8'
+    )
+    .digest('hex');
+}
+
+function signOtpToken(payload: SignedOtpChallengePayload): string {
+  const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(encodedPayload)
+    .digest('base64url');
+  return `${encodedPayload}.${sig}`;
+}
+
+function verifyOtpToken(token: string): SignedOtpChallengePayload | null {
+  const trimmed = token.trim();
+  const dotIdx = trimmed.indexOf('.');
+  if (dotIdx <= 0) return null;
+
+  const encodedPayload = trimmed.slice(0, dotIdx);
+  const providedSig = trimmed.slice(dotIdx + 1);
+  if (!encodedPayload || !providedSig) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(encodedPayload)
+    .digest('base64url');
+
+  const a = Buffer.from(providedSig, 'utf8');
+  const b = Buffer.from(expectedSig, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(encodedPayload, 'base64url').toString('utf8')
+    ) as SignedOtpChallengePayload;
+    if (
+      !parsed.uid ||
+      !parsed.parentEmail ||
+      !parsed.nonce ||
+      !parsed.otpDigest ||
+      typeof parsed.exp !== 'number'
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+async function sendResendEmail(params: {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+}): Promise<{ ok: boolean; error?: string; id?: string }> {
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  const fromEmail = process.env.RESEND_FROM_EMAIL?.trim();
+  if (!apiKey || !fromEmail) {
+    return {
+      ok: false,
+      error:
+        'Resend ist noch nicht vollständig konfiguriert (RESEND_API_KEY und RESEND_FROM_EMAIL erforderlich).',
+    };
+  }
+
+  try {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromEmail,
+        to: [params.to],
+        reply_to: 'support@sseasum.eu',
+        subject: params.subject,
+        html: params.html,
+        text: params.text,
+      }),
+    });
+
+    const data = (await response.json().catch(() => ({}))) as {
+      id?: string;
+      message?: string;
+    };
+    if (!response.ok) {
+      return {
+        ok: false,
+        error: data.message || `Resend Fehler (${response.status})`,
+      };
+    }
+    return { ok: true, id: data.id };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Resend Versand fehlgeschlagen.',
+    };
+  }
+}
+
+function buildParentOtpHtml(params: {
+  childUsername: string;
+  otpCode: string;
+}): string {
+  const safeUser = escapeHtml(params.childUsername);
+  const safeCode = escapeHtml(params.otpCode);
+  return `
+    <div style="font-family: system-ui, -apple-system, sans-serif; background:#0B0E17; color:#F8FAFC; padding:32px; border-radius:16px; max-width:600px; margin:0 auto;">
+      <h2 style="margin:0 0 12px; color:#FFFFFF;">Eltern-Bestätigungscode für StarYak Chat</h2>
+      <p style="line-height:1.6; color:#CBD5E1;">
+        Das Konto <strong>@${safeUser}</strong> möchte sich bei <strong>StarYak Chat</strong> (www.staryak.chat) registrieren und hat angegeben, unter 16 Jahre alt zu sein.
+      </p>
+      <p style="line-height:1.6; color:#CBD5E1;">
+        Wenn Sie als Elternteil / Erziehungsberechtigter der Registrierung zustimmen, setzen Sie in der App den Bestätigungshaken und geben Sie diesen <strong>6-stelligen Bestätigungscode</strong> ein:
+      </p>
+      <div style="margin:24px 0; padding:18px 24px; background:#131726; border:1px solid #6366F1; border-radius:14px; text-align:center;">
+        <span style="font-size:32px; font-weight:800; letter-spacing:8px; color:#FFFFFF; font-family:monospace;">${safeCode}</span>
+      </div>
+      <p style="font-size:13px; color:#94A3B8; line-height:1.5;">
+        Dieser Code ist 15 Minuten gültig. Falls Sie diese Anfrage nicht erwartet haben, geben Sie den Code nicht weiter und kontaktieren Sie uns bei Missbrauch oder Widerspruch unter
+        <a href="mailto:support@sseasum.eu" style="color:#8B9BFF;">support@sseasum.eu</a>.
+      </p>
+      <hr style="border:none; border-top:1px solid #1E293B; margin:24px 0;" />
+      <p style="font-size:12px; color:#64748B;">
+        StarYak Studios Entwicklungen · www.staryak.chat · support@sseasum.eu
+      </p>
+    </div>
+  `;
+}
+
+function sendApprovalConfirmations(params: {
+  childUsername: string;
+  childEmail: string;
+  parentEmail: string;
+  verificationId: string;
+}): Promise<unknown> {
+  const safeUser = escapeHtml(params.childUsername);
+  const safeId = escapeHtml(params.verificationId);
+
+  const parentHtml = `
+    <div style="font-family: system-ui, -apple-system, sans-serif; background:#0B0E17; color:#F8FAFC; padding:28px; border-radius:16px; max-width:600px; margin:0 auto;">
+      <h2 style="margin:0 0 12px; color:#34D399;">Eltern-Bestätigung erfolgreich</h2>
+      <p style="line-height:1.6; color:#CBD5E1;">
+        Ihre Zustimmung per 6-stelligem Code für <strong>@${safeUser}</strong> wurde erfolgreich bestätigt (Bestätigungs-ID: <code>${safeId}</code>).
+      </p>
+      <p style="line-height:1.6; color:#CBD5E1;">
+        Für das Konto wurden automatisch strenge Jugendschutz-Voreinstellungen aktiviert (privates Profil, eingeschränkte Sichtbarkeit, Schutz vor unerwünschten Kontaktaufnahmen, kein Gaming-Modus).
+      </p>
+      <p style="font-size:13px; color:#94A3B8;">
+        Fragen oder Widerruf jederzeit an <a href="mailto:support@sseasum.eu" style="color:#8B9BFF;">support@sseasum.eu</a>.
+      </p>
+    </div>
+  `;
+
+  const childHtml = `
+    <div style="font-family: system-ui, -apple-system, sans-serif; background:#0B0E17; color:#F8FAFC; padding:28px; border-radius:16px; max-width:600px; margin:0 auto;">
+      <h2 style="margin:0 0 12px; color:#34D399;">Dein StarYak-Konto wurde freigeschaltet</h2>
+      <p style="line-height:1.6; color:#CBD5E1;">
+        Hallo <strong>@${safeUser}</strong>, deine Eltern-Bestätigung wurde erfolgreich abgeschlossen (Bestätigungs-ID: <code>${safeId}</code>).
+      </p>
+      <p style="line-height:1.6; color:#CBD5E1;">
+        Zu deinem Schutz sind strenge Jugendschutz-Voreinstellungen aktiv. Du kannst dich jetzt auf www.staryak.chat anmelden.
+      </p>
+    </div>
+  `;
+
+  return Promise.allSettled([
+    sendResendEmail({
+      to: params.parentEmail,
+      subject: `Eltern-Bestätigung abgeschlossen für @${params.childUsername} – StarYak Chat`,
+      html: parentHtml,
+      text: `Ihre Eltern-Bestätigung für @${params.childUsername} wurde abgeschlossen (Bestätigungs-ID: ${params.verificationId}). Bei Fragen oder Widerruf: support@sseasum.eu`,
+    }),
+    params.childEmail
+      ? sendResendEmail({
+          to: params.childEmail,
+          subject: 'Dein StarYak Chat Konto wurde freigeschaltet',
+          html: childHtml,
+          text: `Hallo @${params.childUsername}, deine Eltern-Bestätigung wurde abgeschlossen (Bestätigungs-ID: ${params.verificationId}).`,
+        })
+      : Promise.resolve(),
+  ]);
+}
+
+// ---------------------------------------------------------------------------
+// 1. POST /api/parental/send-otp
+// ---------------------------------------------------------------------------
+export async function handleSendParentalOtp(
+  req: ApiRequestLike,
+  res: ApiResponseLike
+): Promise<void> {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  const caller = await verifyBearerFirebaseToken(req);
+  if (!caller) {
+    res.status(401).json({ error: 'Authentifizierung erforderlich.' });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    childUsername?: unknown;
+    childEmail?: unknown;
+    parentEmail?: unknown;
+    birthDate?: unknown;
+  };
+
+  const childUsername = String(body.childUsername || '').trim().replace(/^@+/, '').slice(0, 32);
+  const childEmail = (caller.email || String(body.childEmail || '')).trim().toLowerCase().slice(0, 120);
+  const parentEmail = String(body.parentEmail || '').trim().toLowerCase().slice(0, 120);
+  const birthDate = String(body.birthDate || '').trim().slice(0, 10);
+
+  if (!childUsername) {
+    res.status(400).json({ error: 'Benutzername fehlt.' });
+    return;
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(parentEmail)) {
+    res.status(400).json({ error: 'Bitte eine gültige Eltern-E-Mail-Adresse angeben.' });
+    return;
+  }
+  if (childEmail && parentEmail === childEmail) {
+    res.status(400).json({
+      error: 'Die Eltern-E-Mail darf nicht mit deiner Registrierungs-E-Mail identisch sein.',
+    });
+    return;
+  }
+  if (isDisposableEmail(parentEmail)) {
+    res.status(400).json({
+      error: 'Wegwerf-E-Mail-Adressen sind für die Eltern-Bestätigung nicht zulässig.',
+    });
+    return;
+  }
+
+  if (birthDate) {
+    const exactAge = calculateExactAge(birthDate);
+    if (exactAge === null || exactAge >= 16) {
+      res.status(400).json({
+        error: 'Eltern-Bestätigung wird nur für Nutzer unter 16 Jahren benötigt.',
+      });
+      return;
+    }
+  }
+
+  const otp = String(crypto.randomInt(100000, 1000000));
+  const nonce = crypto.randomBytes(12).toString('hex');
+  const exp = Date.now() + OTP_TTL_MS;
+  const otpDigest = computeOtpDigest({
+    uid: caller.uid,
+    parentEmail,
+    nonce,
+    exp,
+    otp,
+  });
+
+  const otpToken = signOtpToken({
+    uid: caller.uid,
+    childUsername,
+    childEmail,
+    parentEmail,
+    exp,
+    nonce,
+    otpDigest,
+  });
+
+  latestChallengeByUid.set(caller.uid, otpToken);
+
+  const emailRes = await sendResendEmail({
+    to: parentEmail,
+    subject: `Dein 6-stelliger Eltern-Code für StarYak Chat (@${childUsername})`,
+    html: buildParentOtpHtml({ childUsername, otpCode: otp }),
+    text: `Eltern-Bestätigung für StarYak Chat (@${childUsername}). Wenn Sie als Erziehungsberechtigter zustimmen, setzen Sie den Bestätigungshaken in der App und geben Sie diesen 6-stelligen Code ein (15 Minuten gültig): ${otp} — Bei Missbrauch oder Widerspruch: support@sseasum.eu`,
+  });
+
+  if (!emailRes.ok) {
+    res.status(503).json({
+      sent: false,
+      error: emailRes.error,
+    });
+    return;
+  }
+
+  res.status(200).json({
+    sent: true,
+    emailId: emailRes.id,
+    otpToken,
+    expiresAt: exp,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 2. POST /api/parental/verify-otp
+// ---------------------------------------------------------------------------
+export async function handleVerifyParentalOtp(
+  req: ApiRequestLike,
+  res: ApiResponseLike
+): Promise<void> {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  const caller = await verifyBearerFirebaseToken(req);
+  if (!caller) {
+    res.status(401).json({ error: 'Authentifizierung erforderlich.' });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    otp?: unknown;
+    otpToken?: unknown;
+    consentChecked?: unknown;
+  };
+
+  if (body.consentChecked !== true) {
+    res.status(400).json({
+      verified: false,
+      error: 'Bitte setze zuerst den Bestätigungshaken der Eltern bzw. Erziehungsberechtigten.',
+    });
+    return;
+  }
+
+  const cleanOtp = String(body.otp || '').replace(/\D/g, '');
+  if (!/^\d{6}$/.test(cleanOtp)) {
+    res.status(400).json({
+      verified: false,
+      error: 'Bitte gib einen gültigen 6-stelligen Code ein.',
+    });
+    return;
+  }
+
+  const rawToken =
+    (typeof body.otpToken === 'string' && body.otpToken.trim()) ||
+    latestChallengeByUid.get(caller.uid) ||
+    '';
+
+  if (!rawToken) {
+    res.status(400).json({
+      verified: false,
+      error: 'Kein aktiver Bestätigungscode gefunden. Bitte fordere einen neuen 6-stelligen Code an.',
+    });
+    return;
+  }
+
+  const challenge = verifyOtpToken(rawToken);
+  if (!challenge || challenge.uid !== caller.uid) {
+    res.status(401).json({
+      verified: false,
+      error: 'Die Bestätigungs-Sitzung ist ungültig. Bitte fordere einen neuen Code an.',
+    });
+    return;
+  }
+
+  if (consumedNonces.has(challenge.nonce)) {
+    res.status(400).json({
+      verified: false,
+      error: 'Dieser Code wurde bereits verwendet oder gesperrt. Bitte fordere einen neuen Code an.',
+    });
+    return;
+  }
+
+  if (Date.now() > challenge.exp) {
+    res.status(400).json({
+      verified: false,
+      error: 'Der 6-stellige Code ist abgelaufen. Bitte fordere einen neuen Code an.',
+    });
+    return;
+  }
+
+  const expectedDigest = computeOtpDigest({
+    uid: challenge.uid,
+    parentEmail: challenge.parentEmail,
+    nonce: challenge.nonce,
+    exp: challenge.exp,
+    otp: cleanOtp,
+  });
+
+  const providedBuf = Buffer.from(expectedDigest, 'utf8');
+  const storedBuf = Buffer.from(challenge.otpDigest, 'utf8');
+  const matches =
+    providedBuf.length === storedBuf.length &&
+    crypto.timingSafeEqual(providedBuf, storedBuf);
+
+  if (!matches) {
+    const attempts = (failedAttemptsByNonce.get(challenge.nonce) || 0) + 1;
+    failedAttemptsByNonce.set(challenge.nonce, attempts);
+    if (attempts >= MAX_OTP_ATTEMPTS) {
+      consumedNonces.add(challenge.nonce);
+      res.status(429).json({
+        verified: false,
+        error: 'Zu viele Fehlversuche. Bitte fordere einen neuen 6-stelligen Code an.',
+      });
+      return;
+    }
+    res.status(400).json({
+      verified: false,
+      error: `Der 6-stellige Code ist nicht korrekt (${MAX_OTP_ATTEMPTS - attempts} Versuche übrig).`,
+    });
+    return;
+  }
+
+  consumedNonces.add(challenge.nonce);
+  failedAttemptsByNonce.delete(challenge.nonce);
+  latestChallengeByUid.delete(caller.uid);
+
+  const verifiedAt = Date.now();
+  const verificationId = `otp-${crypto.randomBytes(6).toString('hex')}`;
+
+  if (challenge.parentEmail) {
+    void sendApprovalConfirmations({
+      childUsername: challenge.childUsername,
+      childEmail: challenge.childEmail,
+      parentEmail: challenge.parentEmail,
+      verificationId,
+    });
+  }
+
+  res.status(200).json({
+    verified: true,
+    parentVerificationStatus: 'approved',
+    accountStatus: 'active',
+    parentVerificationId: verificationId,
+    verifiedAt,
+  });
+}

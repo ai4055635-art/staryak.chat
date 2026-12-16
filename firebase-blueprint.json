@@ -63,6 +63,40 @@
         "ageConfirmed16": {
           "type": "boolean"
         },
+        "birthDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "ageGroup": {
+          "type": "string",
+          "enum": ["adult_16_plus", "under_16"]
+        },
+        "parentEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "parentVerificationStatus": {
+          "type": "string",
+          "enum": ["not_required", "pending", "in_review", "approved", "rejected"]
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["active", "locked_pending_parent"]
+        },
+        "parentVerificationId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "parentRejectionReason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "verifiedAt": {
+          "type": "number"
+        },
+        "minorSafetyMode": {
+          "type": "boolean"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

@@ -24,6 +24,15 @@ export interface SupportSyncReply {
   timestamp: number;
 }
 
+export type AgeGroup = 'adult_16_plus' | 'under_16';
+export type ParentVerificationStatus =
+  | 'not_required'
+  | 'pending'
+  | 'in_review'
+  | 'approved'
+  | 'rejected';
+export type AccountStatus = 'active' | 'locked_pending_parent';
+
 export interface UserProfile {
   name: string;
   username: string;
@@ -39,6 +48,15 @@ export interface UserProfile {
   gamingMode?: boolean;
   gamingModeOnboardingDone?: boolean;
   ageConfirmed16?: boolean;
+  birthDate?: string;
+  ageGroup?: AgeGroup;
+  parentEmail?: string;
+  parentVerificationStatus?: ParentVerificationStatus;
+  accountStatus?: AccountStatus;
+  parentVerificationId?: string;
+  parentRejectionReason?: string;
+  verifiedAt?: number;
+  minorSafetyMode?: boolean;
 }
 
 export interface StarNote {

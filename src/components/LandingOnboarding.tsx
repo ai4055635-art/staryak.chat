@@ -20,7 +20,8 @@ import {
   Users,
   Gamepad2,
 } from 'lucide-react';
-import { UserProfile } from '../types';
+import { AgeGroup, UserProfile } from '../types';
+import { calculateExactAge, isDisposableEmail } from '../utils/ageAndEmail';
 import {
   isUsernameAvailable,
   isValidUsernameFormat,
@@ -40,6 +41,9 @@ export interface RegisterAccountPayload {
   avatarColor: string;
   avatarEmoji?: string;
   secretPin: string;
+  birthDate: string;
+  ageGroup: AgeGroup;
+  parentEmail?: string;
   ageConfirmed16: boolean;
 }
 
@@ -50,7 +54,12 @@ interface LandingOnboardingProps {
   onPasswordLogin: (identifier: string, password: string) => Promise<string | null>;
   onPasswordRegister: (
     payload: RegisterAccountPayload
-  ) => Promise<{ error: string | null; verificationSent: boolean }>;
+  ) => Promise<{
+    error: string | null;
+    verificationSent: boolean;
+    parentInviteSent?: boolean;
+    parentInviteError?: string;
+  }>;
   onCompleteRegistration: (verified?: boolean) => void;
   onPasswordReset: (identifier: string) => Promise<{ email?: string; error?: string }>;
 }
@@ -105,13 +114,19 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
 
   const [name, setName] = useState(profile.name || '');
   const [secretPin, setSecretPin] = useState(profile.secretPin || '1234');
-  const [ageConfirmed, setAgeConfirmed] = useState(Boolean(profile.ageConfirmed16));
+  const [birthDate, setBirthDate] = useState(profile.birthDate || '');
+  const [parentEmail, setParentEmail] = useState(profile.parentEmail || '');
+  const [consentChecked, setConsentChecked] = useState(Boolean(profile.ageConfirmed16));
   const [selectedColor, setSelectedColor] = useState(profile.avatarColor || AVATAR_COLORS[0]);
   const [selectedEmoji, setSelectedEmoji] = useState<string>('');
   const [error, setError] = useState('');
   const [verificationStatus, setVerificationStatus] = useState('');
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
   const [showSupportSecurity, setShowSupportSecurity] = useState(false);
+
+  const todayISO = new Date().toISOString().slice(0, 10);
+  const computedAge = birthDate ? calculateExactAge(birthDate) : null;
+  const isUnder16 = computedAge !== null && computedAge < 16;
 
   useEffect(() => {
     if (awaitingEmailVerification) {
@@ -179,12 +194,35 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
       setError('Dein @benutzername muss 3–32 Zeichen lang sein (a-z, 0-9, _ oder .).');
       return;
     }
-    if (password.length < 6) {
+    if (!password || password.length < 6) {
       setError('Bitte wähle ein Passwort mit mindestens 6 Zeichen.');
       return;
     }
-    if (!ageConfirmed) {
-      setError('Bitte bestätige, dass du mindestens 16 Jahre alt bist.');
+    if (!birthDate || computedAge === null) {
+      setError('Bitte gib dein vollständiges Geburtsdatum an.');
+      return;
+    }
+    if (computedAge < 16) {
+      const cleanParentEmail = parentEmail.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanParentEmail)) {
+        setError('Für Nutzer unter 16 Jahren ist die gültige E-Mail-Adresse eines Elternteils erforderlich.');
+        return;
+      }
+      if (cleanParentEmail === trimmedEmail) {
+        setError('Die Eltern-E-Mail darf nicht mit deiner eigenen Registrierungs-E-Mail identisch sein.');
+        return;
+      }
+      if (isDisposableEmail(cleanParentEmail)) {
+        setError('Wegwerf-E-Mail-Adressen sind für die Eltern-Bestätigung nicht zulässig.');
+        return;
+      }
+    }
+    if (!consentChecked) {
+      setError(
+        computedAge < 16
+          ? 'Bitte setze den Haken für die Zustimmung der Eltern bzw. Erziehungsberechtigten.'
+          : 'Bitte setze den Haken, dass du mindestens 16 Jahre alt bist.'
+      );
       return;
     }
 
@@ -206,10 +244,23 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
   const handleStep2CreateAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting || authLoading) return;
-    if (!ageConfirmed) {
-      setError('Bitte bestätige zuerst in Schritt 1, dass du mindestens 16 Jahre alt bist.');
+    if (!birthDate || computedAge === null) {
+      setError('Bitte gib zuerst in Schritt 1 dein vollständiges Geburtsdatum an.');
       setStep(1);
       return;
+    }
+    const cleanChildEmail = email.trim().toLowerCase();
+    const cleanParentEmail = parentEmail.trim().toLowerCase();
+    if (computedAge < 16) {
+      if (
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanParentEmail) ||
+        cleanParentEmail === cleanChildEmail ||
+        isDisposableEmail(cleanParentEmail)
+      ) {
+        setError('Bitte prüfe die E-Mail-Adresse eines Elternteils in Schritt 1.');
+        setStep(1);
+        return;
+      }
     }
     const trimmedName = name.trim();
     if (!trimmedName) {
@@ -226,25 +277,37 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
     setError('');
     setVerificationStatus('');
     try {
+      const ageGroup: AgeGroup = computedAge < 16 ? 'under_16' : 'adult_16_plus';
       const res = await onPasswordRegister({
-        email: email.trim().toLowerCase(),
+        email: cleanChildEmail,
         username: normalizeUsername(username),
         password,
         name: trimmedName,
         avatarColor: selectedColor,
         avatarEmoji: selectedEmoji || undefined,
         secretPin: cleanedPin,
-        ageConfirmed16: true,
+        birthDate,
+        ageGroup,
+        parentEmail: ageGroup === 'under_16' ? cleanParentEmail : undefined,
+        ageConfirmed16: computedAge >= 16,
       });
       if (res.error) {
         setError(res.error);
         return;
       }
-      setVerificationStatus(
-        res.verificationSent
-          ? `Wir haben eine Bestätigungs-E-Mail an ${email.trim().toLowerCase()} gesendet.`
-          : 'Konto erstellt! Du kannst die Bestätigungs-E-Mail hier jederzeit erneut senden.'
-      );
+      const mailNote = res.verificationSent
+        ? `Wir haben eine Bestätigungs-E-Mail an ${cleanChildEmail} gesendet.`
+        : 'Konto erstellt! Du kannst die Bestätigungs-E-Mail hier jederzeit erneut senden.';
+      const parentNote =
+        ageGroup === 'under_16'
+          ? res.parentInviteSent
+            ? ` Zusätzlich haben wir einen 6-stelligen Bestätigungscode an ${cleanParentEmail} gesendet.`
+            : ` Hinweis zum 6-stelligen Eltern-Code: ${
+                res.parentInviteError ||
+                'Du kannst den 6-stelligen Code im nächsten Schritt anfordern.'
+              }`
+          : '';
+      setVerificationStatus(`${mailNote}${parentNote}`);
       setStep(3);
     } finally {
       setSubmitting(false);
@@ -602,16 +665,67 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
                   </div>
                 </div>
 
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                    Geburtsdatum
+                  </label>
+                  <input
+                    type="date"
+                    value={birthDate}
+                    min="1900-01-01"
+                    max={todayISO}
+                    onChange={(e) => setBirthDate(e.target.value)}
+                    className="w-full px-4 py-3 rounded-xl bg-[#0B0E17] border border-white/12 text-white focus:outline-none focus:border-[#8B9BFF] text-sm"
+                    required
+                  />
+                  {computedAge !== null && (
+                    <p className="mt-1.5 text-[11px] text-slate-400">
+                      Berechnetes Alter:{' '}
+                      <strong className={isUnder16 ? 'text-[#FBBF24]' : 'text-emerald-300'}>
+                        {computedAge} Jahre
+                      </strong>{' '}
+                      {isUnder16
+                        ? '(Unter 16 – Eltern-Bestätigung per 6-stelligem Code erforderlich)'
+                        : '(Ab 16 – direkter Zugang nach Registrierung)'}
+                    </p>
+                  )}
+                </div>
+
+                {isUnder16 && (
+                  <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-[#FBBF24]/30 space-y-2.5">
+                    <p className="text-[11px] text-amber-100 leading-relaxed">
+                      <strong className="text-[#FBBF24]">Jugendschutz (unter 16):</strong>{' '}
+                      Bitte gib die E-Mail-Adresse eines Elternteils bzw. Erziehungsberechtigten
+                      an. Wir senden dorthin einen <strong>6-stelligen Bestätigungscode</strong>.
+                    </p>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-200 mb-1">
+                        E-Mail-Adresse eines Elternteils
+                      </label>
+                      <input
+                        type="email"
+                        value={parentEmail}
+                        onChange={(e) => setParentEmail(e.target.value)}
+                        placeholder="eltern@domain.de"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0E17] border border-white/15 text-white placeholder:text-slate-500 focus:outline-none focus:border-[#FBBF24] text-sm"
+                        required
+                      />
+                    </div>
+                  </div>
+                )}
+
                 <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#0B0E17] border border-white/10 cursor-pointer select-none">
                   <input
                     type="checkbox"
-                    checked={ageConfirmed}
-                    onChange={(e) => setAgeConfirmed(e.target.checked)}
+                    checked={consentChecked}
+                    onChange={(e) => setConsentChecked(e.target.checked)}
                     required
                     className="mt-0.5 h-4 w-4 rounded border-white/25 bg-[#131726] text-[#6366F1] focus:ring-[#8B9BFF] cursor-pointer shrink-0"
                   />
                   <span className="text-xs text-slate-200 leading-snug">
-                    Ich bestätige, dass ich mindestens 16 Jahre alt bin.
+                    {isUnder16
+                      ? 'Mein Elternteil / Erziehungsberechtigter stimmt der Registrierung zu und bestätigt diese per 6-stelligem Code an die Eltern-E-Mail.'
+                      : 'Ich bestätige, dass ich mindestens 16 Jahre alt bin und meine Altersangabe korrekt ist.'}
                   </span>
                 </label>
 
@@ -619,7 +733,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
 
                 <button
                   type="submit"
-                  disabled={submitting || !ageConfirmed}
+                  disabled={submitting || !birthDate || computedAge === null || !consentChecked}
                   className="w-full min-h-[48px] rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-sm hover:brightness-110 transition-all flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <span>{submitting ? 'Wird geprüft…' : 'Weiter'}</span>

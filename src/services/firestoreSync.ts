@@ -223,6 +223,16 @@ function serializeProfileFields(_uid: string, profile: UserProfile) {
     gamingMode: Boolean(profile.gamingMode),
     gamingModeOnboardingDone: Boolean(profile.gamingModeOnboardingDone),
     ageConfirmed16: Boolean(profile.ageConfirmed16),
+    birthDate: (profile.birthDate || '').slice(0, 10),
+    ageGroup: profile.ageGroup === 'under_16' ? 'under_16' : 'adult_16_plus',
+    parentEmail: (profile.parentEmail || '').trim().toLowerCase().slice(0, 120),
+    parentVerificationStatus: profile.parentVerificationStatus || 'not_required',
+    accountStatus:
+      profile.accountStatus === 'locked_pending_parent' ? 'locked_pending_parent' : 'active',
+    parentVerificationId: (profile.parentVerificationId || '').slice(0, 128),
+    parentRejectionReason: (profile.parentRejectionReason || '').slice(0, 300),
+    verifiedAt: typeof profile.verifiedAt === 'number' ? profile.verifiedAt : 0,
+    minorSafetyMode: Boolean(profile.minorSafetyMode),
     updatedAt: serverTimestamp(),
   };
 }
@@ -254,6 +264,24 @@ export async function loadUserStoreFromFirestore(uid: string): Promise<StarYakSt
       gamingMode: Boolean(userData.gamingMode),
       gamingModeOnboardingDone: Boolean(userData.gamingModeOnboardingDone),
       ageConfirmed16: Boolean(userData.ageConfirmed16),
+      birthDate: userData.birthDate ? String(userData.birthDate) : undefined,
+      ageGroup: userData.ageGroup === 'under_16' ? 'under_16' : 'adult_16_plus',
+      parentEmail: userData.parentEmail ? String(userData.parentEmail) : undefined,
+      parentVerificationStatus:
+        (userData.parentVerificationStatus as UserProfile['parentVerificationStatus']) ||
+        'not_required',
+      accountStatus:
+        userData.accountStatus === 'locked_pending_parent'
+          ? 'locked_pending_parent'
+          : 'active',
+      parentVerificationId: userData.parentVerificationId
+        ? String(userData.parentVerificationId)
+        : undefined,
+      parentRejectionReason: userData.parentRejectionReason
+        ? String(userData.parentRejectionReason)
+        : undefined,
+      verifiedAt: typeof userData.verifiedAt === 'number' ? userData.verifiedAt : undefined,
+      minorSafetyMode: Boolean(userData.minorSafetyMode),
     };
 
     const chatsPath = `users/${uid}/chats`;

@@ -1201,40 +1201,56 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </form>
 
-        {/* Gaming-Modus Toggle */}
-        <div className="p-4 rounded-2xl bg-[#0B0E17] border border-white/10 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-white flex items-center gap-2">
-              <Gamepad2 className="w-4 h-4 text-[#8B9BFF] shrink-0" />
-              <span>Gaming-Modus</span>
-            </p>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Ab 16 Jahren: Server, Rollen &amp; Sprachräume zusätzlich zum Privat-Bereich.
-            </p>
+        {/* Gaming-Modus Toggle / Jugendschutz */}
+        {store.profile.ageGroup === 'under_16' ? (
+          <div className="p-4 rounded-2xl bg-emerald-500/8 border border-emerald-400/25 flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-white flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>Jugendschutz unter 16 aktiv</span>
+              </p>
+              <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                Strenge Schutz-Voreinstellungen aktiv (privates Profil, eingeschränkte
+                Sichtbarkeit, Schutz vor unerwünschten Kontaktaufnahmen). Der Gaming-Modus ist
+                erst ab 16 Jahren verfügbar.
+              </p>
+            </div>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={Boolean(store.profile.gamingMode)}
-            onClick={() =>
-              onUpdateProfile({
-                gamingMode: !store.profile.gamingMode,
-                gamingModeOnboardingDone: true,
-              })
-            }
-            className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-              store.profile.gamingMode
-                ? 'bg-gradient-to-r from-[#6366F1] to-[#A855F7] border-[#8B9BFF]'
-                : 'bg-[#131726] border-white/15'
-            }`}
-          >
-            <span
-              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                store.profile.gamingMode ? 'translate-x-6' : 'translate-x-1'
+        ) : (
+          <div className="p-4 rounded-2xl bg-[#0B0E17] border border-white/10 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-white flex items-center gap-2">
+                <Gamepad2 className="w-4 h-4 text-[#8B9BFF] shrink-0" />
+                <span>Gaming-Modus</span>
+              </p>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Ab 16 Jahren: Server, Rollen &amp; Sprachräume zusätzlich zum Privat-Bereich.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(store.profile.gamingMode)}
+              onClick={() =>
+                onUpdateProfile({
+                  gamingMode: !store.profile.gamingMode,
+                  gamingModeOnboardingDone: true,
+                })
+              }
+              className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                store.profile.gamingMode
+                  ? 'bg-gradient-to-r from-[#6366F1] to-[#A855F7] border-[#8B9BFF]'
+                  : 'bg-[#131726] border-white/15'
               }`}
-            />
-          </button>
-        </div>
+            >
+              <span
+                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                  store.profile.gamingMode ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+        )}
 
         {/* Cloud Database Sync */}
         <div className="p-4 rounded-2xl bg-[#0B0E17] border border-white/10 space-y-2.5">
@@ -1608,13 +1624,24 @@ export const LegalModal: React.FC<LegalModalProps> = ({
 
             <section className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/8 space-y-1.5">
               <h4 className="text-xs font-semibold uppercase tracking-wider text-[#8B9BFF]">
-                2. Mindestalter 16 Jahre
+                2. Altersprüfung &amp; Eltern-Bestätigung unter 16 (Art. 8 DSGVO)
               </h4>
               <p>
-                Die Registrierung und Nutzung von StarYak Chat ist ausschließlich Personen
-                gestattet, die mindestens 16 Jahre alt sind (Art. 8 DSGVO). Bei falschen
-                Altersangaben behalten wir uns das Recht zur sofortigen Sperrung und
-                vollständigen Kontolöschung einschließlich aller zugehörigen Kontodaten vor.
+                Bei der Registrierung erheben wir dein Geburtsdatum sowie einen verbindlichen
+                Bestätigungshaken zur Altersangabe. Nutzerinnen und Nutzer ab 16 Jahren erhalten
+                direkten Zugang zu StarYak Chat. Für Personen unter 16 Jahren ist zwingend die
+                Zustimmung eines Elternteils bzw. Erziehungsberechtigten über eine gültige
+                Eltern-E-Mail-Adresse (ohne Wegwerf-Domains) per Bestätigungshaken und{' '}
+                <strong className="text-white">6-stelligem Einmal-Code (OTP)</strong> erforderlich;
+                bis zur Eingabe des gültigen Codes bleibt der Chat-Zugang gesperrt.
+              </p>
+              <p>
+                Nach erfolgreicher Eltern-Bestätigung per 6-stelligem Code werden automatisch
+                strenge Jugendschutz-Voreinstellungen (privates Profil, eingeschränkte
+                Sichtbarkeit, kein Gaming-Modus) aktiviert und eine Bestätigungs-ID sowie der
+                Zeitstempel gespeichert. Bei falschen Altersangaben behalten wir uns die sofortige
+                Sperrung und vollständige Kontolöschung vor. Widerspruch oder Missbrauchsmeldung
+                jederzeit an support@sseasum.eu.
               </p>
             </section>
 
@@ -1645,17 +1672,22 @@ export const LegalModal: React.FC<LegalModalProps> = ({
               </h4>
               <ul className="list-disc list-inside space-y-1.5">
                 <li>
-                  <strong className="text-white">Cloudflare:</strong> DNS-Verwaltung, Content
-                  Delivery Network (CDN), DDoS-Schutz und Transportverschlüsselung.
-                </li>
-                <li>
                   <strong className="text-white">Vercel:</strong> Bereitstellung und Hosting der
-                  Web-Anwendung sowie Edge-Auslieferung.
+                  Web-Anwendung, Serverless-API-Endpunkte sowie Edge-Auslieferung.
                 </li>
                 <li>
                   <strong className="text-white">Firebase (Google):</strong> Kontoführung,
                   E-Mail-Bestätigung, Passwort-Reset sowie Datenspeicherung in der Region London
                   (Vereinigtes Königreich).
+                </li>
+                <li>
+                  <strong className="text-white">Resend:</strong> Automatisierter Versand des
+                  6-stelligen Eltern-Bestätigungscodes (OTP) sowie von Status-Bestätigungen im
+                  Rahmen des Jugendschutzes.
+                </li>
+                <li>
+                  <strong className="text-white">Cloudflare:</strong> DNS-Verwaltung, Content
+                  Delivery Network (CDN), DDoS-Schutz und Transportverschlüsselung.
                 </li>
                 <li>
                   <strong className="text-white">Lark Mail:</strong> Betrieb und Zustellung
@@ -1667,8 +1699,8 @@ export const LegalModal: React.FC<LegalModalProps> = ({
                   Support-Chat.
                 </li>
                 <li>
-                  <strong className="text-white">anny AI:</strong> Bereitstellung der
-                  optionalen KI-Assistenz (Yaki) für Text-, Zusammenfassungs- und Sprachfunktionen.
+                  <strong className="text-white">anny AI:</strong> Bereitstellung der optionalen
+                  KI-Assistenz (Yaki) für Text-, Zusammenfassungs- und Sprachfunktionen.
                 </li>
               </ul>
             </section>
@@ -1694,21 +1726,25 @@ export const LegalModal: React.FC<LegalModalProps> = ({
                 1. Geltungsbereich &amp; Anbieter (Stand: Dezember 2026)
               </h4>
               <p>
-                Diese Allgemeinen Geschäftsbedingungen regeln die Nutzung von StarYak Chat durch
-                Privatpersonen. Anbieter ist StarYak Studios Entwicklungen – Apps, Software &amp;
-                Mehr, Projektinhaber: Alessio Leone, Watzmannstr. 20, 90471 Nürnberg.
+                Diese Allgemeinen Geschäftsbedingungen regeln die Nutzung von StarYak Chat
+                (www.staryak.chat) durch Privatpersonen. Anbieter ist StarYak Studios Entwicklungen
+                – Apps, Software &amp; Mehr, Projektinhaber: Alessio Leone, Watzmannstr. 20, 90471
+                Nürnberg, Kontakt: support@sseasum.eu.
               </p>
             </section>
 
             <section className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/8 space-y-1.5">
               <h4 className="text-xs font-semibold uppercase tracking-wider text-[#8B9BFF]">
-                2. Mindestalter 16 Jahre &amp; Kontolöschung bei falschen Angaben
+                2. Altersregelung, Eltern-Bestätigung per OTP &amp; Kontolöschung
               </h4>
               <p>
-                Die Registrierung und Nutzung der App (einschließlich des optionalen Gaming-Modus
-                mit Servern, Rollen und Sprachräumen) setzt voraus, dass du mindestens 16 Jahre alt
-                bist. Bei der Registrierung ist dies verbindlich zu bestätigen. Bei falschen
-                Altersangaben oder bei einem Verstoß gegen das Mindestalter erfolgt ohne
+                Nutzende ab 16 Jahren können StarYak Chat einschließlich des optionalen Gaming-Modus
+                (Server, Rollen und Sprachräume) nach Setzen des Bestätigungshakens eigenständig
+                nutzen. Für Nutzende unter 16 Jahren ist eine Eltern-Bestätigung über eine gültige
+                Eltern-E-Mail (keine Wegwerf-Adresse), den Bestätigungshaken eines
+                Erziehungsberechtigten sowie die Eingabe des per Resend zugesendeten 6-stelligen
+                Einmal-Codes (OTP) zwingend erforderlich. Solange diese Prüfung nicht abgeschlossen
+                ist, bleibt der Chat-Zugang gesperrt. Bei falschen Altersangaben erfolgt ohne
                 Vorankündigung die Sperrung und vollständige Kontolöschung.
               </p>
             </section>
@@ -1720,10 +1756,11 @@ export const LegalModal: React.FC<LegalModalProps> = ({
               <p>
                 StarYak Chat bietet Privat-Chats, Gruppen, Umfragen, Termine, die
                 Kostenaufteilung „Wer schuldet wem?“, Sprachnachrichten, einen optionalen
-                Gaming-Modus sowie einen integrierten Support-Chat. Für Betrieb, Sicherheit,
-                Support und KI-Funktionen werden Cloudflare, Vercel, Google Firebase (Region London,
-                Vereinigtes Königreich; Angemessenheitsbeschluss Art. 45 DSGVO sowie EU-US DPF /
-                SCC), Lark Mail, Freshdesk und anny AI eingesetzt.
+                Gaming-Modus (ab 16 Jahren) sowie einen integrierten Support-Chat. Für Betrieb,
+                Jugendschutz, Versand, Support und KI-Funktionen werden Vercel, Google Firebase
+                (Region London, Vereinigtes Königreich; Angemessenheitsbeschluss Art. 45 DSGVO
+                sowie EU-US DPF / SCC), Resend, Cloudflare, Lark Mail, Freshdesk und anny AI
+                eingesetzt.
               </p>
             </section>
 

@@ -52,7 +52,9 @@ import {
   sendSupportMessageToFreshdesk,
   subscribeToSupportLatestReply,
 } from './services/freshdeskFunctions';
+import { sendParentalOtpEmail } from './services/parentalClient';
 import { LandingOnboarding, RegisterAccountPayload } from './components/LandingOnboarding';
+import { PendingParentWaitingView } from './components/ParentalVerificationViews';
 import { ChatSidebar } from './components/ChatSidebar';
 import { ChatView } from './components/ChatView';
 import { YakiView } from './components/YakiView';
@@ -116,6 +118,7 @@ export default function App() {
   } | null>(null);
 
   const [toast, setToast] = useState<string | null>(null);
+  const [parentOtpToken, setParentOtpToken] = useState<string | null>(null);
   const [pendingInvite, setPendingInvite] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const params = new URLSearchParams(window.location.search);
@@ -420,7 +423,12 @@ export default function App() {
 
   const handlePasswordRegister = async (
     payload: RegisterAccountPayload
-  ): Promise<{ error: string | null; verificationSent: boolean }> => {
+  ): Promise<{
+    error: string | null;
+    verificationSent: boolean;
+    parentInviteSent?: boolean;
+    parentInviteError?: string;
+  }> => {
     setAuthLoading(true);
     skipNextAuthHydrateRef.current = true;
     try {
@@ -434,18 +442,27 @@ export default function App() {
         .toUpperCase()
         .slice(0, 2);
 
+      const isUnder16 = payload.ageGroup === 'under_16';
+      const cleanHandle = normalizeUsername(payload.username);
+
       const newProfile: UserProfile = {
         ...storeRef.current.profile,
         name: payload.name,
-        username: normalizeUsername(payload.username),
+        username: cleanHandle,
         contact: payload.email,
         avatarInitials: initials || 'SY',
         avatarColor: payload.avatarColor,
         avatarEmoji: payload.avatarEmoji,
         secretPin: payload.secretPin,
         ageConfirmed16: payload.ageConfirmed16,
+        birthDate: payload.birthDate,
+        ageGroup: payload.ageGroup,
+        parentEmail: isUnder16 ? payload.parentEmail : undefined,
+        parentVerificationStatus: isUnder16 ? 'pending' : 'not_required',
+        accountStatus: isUnder16 ? 'locked_pending_parent' : 'active',
+        minorSafetyMode: isUnder16,
         gamingMode: false,
-        gamingModeOnboardingDone: false,
+        gamingModeOnboardingDone: isUnder16 ? true : false,
         onboarded: true,
       };
 
@@ -460,13 +477,42 @@ export default function App() {
         verificationSent = false;
       }
 
+      let parentInviteSent = false;
+      let parentInviteError: string | undefined;
+      if (isUnder16 && payload.parentEmail) {
+        try {
+          const idToken = await cred.user.getIdToken();
+          const inviteRes = await sendParentalOtpEmail(idToken, {
+            childUsername: cleanHandle,
+            childEmail: payload.email,
+            parentEmail: payload.parentEmail,
+            birthDate: payload.birthDate,
+          });
+          parentInviteSent = Boolean(inviteRes.sent);
+          parentInviteError = inviteRes.error;
+          if (inviteRes.otpToken) {
+            setParentOtpToken(inviteRes.otpToken);
+          }
+        } catch (inviteErr) {
+          parentInviteError =
+            inviteErr instanceof Error
+              ? inviteErr.message
+              : '6-stelliger Eltern-Code konnte nicht gesendet werden.';
+        }
+      }
+
       setStore({
         profile: { ...newProfile, onboarded: false },
         chats: ensureSupportThread([]),
         yakiMessages: [],
       });
       setAwaitingEmailVerification(true);
-      return { error: null, verificationSent };
+      return {
+        error: null,
+        verificationSent,
+        parentInviteSent,
+        parentInviteError,
+      };
     } catch (err) {
       skipNextAuthHydrateRef.current = false;
       return { error: mapFirebaseAuthError(err), verificationSent: false };
@@ -806,6 +852,38 @@ export default function App() {
     );
   }
 
+  const isLockedUnder16 =
+    store.profile.ageGroup === 'under_16' &&
+    (store.profile.accountStatus !== 'active' ||
+      store.profile.parentVerificationStatus !== 'approved');
+
+  if (isLockedUnder16) {
+    return (
+      <PendingParentWaitingView
+        profile={store.profile}
+        otpToken={parentOtpToken}
+        getIdToken={() =>
+          auth.currentUser ? auth.currentUser.getIdToken() : Promise.resolve(null)
+        }
+        onOtpTokenIssued={(token) => setParentOtpToken(token)}
+        onParentOtpApproved={({ parentVerificationId, verifiedAt }) => {
+          updateProfile({
+            parentVerificationStatus: 'approved',
+            accountStatus: 'active',
+            minorSafetyMode: true,
+            gamingMode: false,
+            gamingModeOnboardingDone: true,
+            parentVerificationId,
+            verifiedAt,
+          });
+          setParentOtpToken(null);
+          notify('Eltern-Bestätigung erfolgreich! Dein Chat-Zugang ist jetzt freigeschaltet.');
+        }}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
   const showSidebarOnMobile = !activeChatId && !yakiOpen;
   const showDetailOnMobile = Boolean(activeChatId || yakiOpen);
 
@@ -1136,6 +1214,7 @@ export default function App() {
       {store.profile.onboarded &&
         !awaitingEmailVerification &&
         firebaseUser &&
+        store.profile.ageGroup !== 'under_16' &&
         !store.profile.gamingModeOnboardingDone && (
           <GamingOnboardingModal
             onConfirm={(enableGamingMode) => {

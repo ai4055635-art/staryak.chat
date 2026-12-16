@@ -3,6 +3,10 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import {
+  handleSendParentalOtp,
+  handleVerifyParentalOtp,
+} from './server/parentalService';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,10 +31,19 @@ function getGeminiClient(): GoogleGenAI | null {
 
 async function startServer() {
   const app = express();
+
   app.use(express.json({ limit: '15mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
+  });
+
+  app.post('/api/parental/send-otp', async (req, res) => {
+    await handleSendParentalOtp(req, res);
+  });
+
+  app.post('/api/parental/verify-otp', async (req, res) => {
+    await handleVerifyParentalOtp(req, res);
   });
 
   app.get('/api/yaki/status', (_req, res) => {
