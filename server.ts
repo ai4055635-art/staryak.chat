@@ -58,6 +58,82 @@ function getAudioGeminiClient(): GoogleGenAI | null {
   return sharedAudioAi;
 }
 
+function isTransientGeminiError(err: unknown): boolean {
+  const status = (err as { status?: number })?.status;
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+    return true;
+  }
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    msg.includes('503') ||
+    msg.includes('502') ||
+    msg.includes('504') ||
+    msg.includes('429') ||
+    msg.includes('high demand') ||
+    msg.includes('unavailable') ||
+    msg.includes('overloaded') ||
+    msg.includes('timed out') ||
+    msg.includes('timeout')
+  );
+}
+
+async function createInteractionWithTimeout(
+  ai: GoogleGenAI,
+  params: Parameters<GoogleGenAI['interactions']['create']>[0] & { stream?: false },
+  timeoutMs: number
+) {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      ai.interactions.create({ ...params, stream: false }),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`Gemini request timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function runYakiTextInteraction(
+  ai: GoogleGenAI,
+  opts: { input: string; system_instruction?: string }
+): Promise<string> {
+  try {
+    const primary = await createInteractionWithTimeout(
+      ai,
+      {
+        model: 'gemini-4-hydrogen',
+        input: opts.input,
+        ...(opts.system_instruction ? { system_instruction: opts.system_instruction } : {}),
+        generation_config: { thinking_level: 'low' },
+        store: false,
+        stream: false,
+      },
+      6500
+    );
+    return primary.output_text?.trim() || '';
+  } catch (primaryErr) {
+    if (!isTransientGeminiError(primaryErr)) {
+      throw primaryErr;
+    }
+    const fallback = await createInteractionWithTimeout(
+      ai,
+      {
+        model: 'gemini-3.5-flash-lite',
+        input: opts.input,
+        ...(opts.system_instruction ? { system_instruction: opts.system_instruction } : {}),
+        store: false,
+        stream: false,
+      },
+      12000
+    );
+    return fallback.output_text?.trim() || '';
+  }
+}
+
 async function startServer() {
   const app = express();
 
@@ -110,21 +186,22 @@ async function startServer() {
         ? `${conversationContext}\nNutzer: ${prompt}`
         : prompt;
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
+      const replyText = await runYakiTextInteraction(ai, {
         input: fullPrompt,
         system_instruction:
           'Du bist Yaki, der freundliche, hilfsbereite KI-Assistent im StarYak Chat Messenger. Antworte immer auf Deutsch (außer der Nutzer bittet um eine Übersetzung oder eine andere Sprache), klar, alltagstauglich, herzlich und kompakt ohne unnötiges Fachchinesisch.',
-        store: false,
       });
 
       res.json({
-        text: interaction.output_text?.trim() || 'Ich konnte gerade keine Antwort formulieren.',
+        text: replyText || 'Ich konnte gerade keine Antwort formulieren.',
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unbekannter Fehler';
-      res.status(502).json({
-        error: `Yaki konnte den KI-Dienst gerade nicht erreichen (${message}).`,
+      const status = isTransientGeminiError(err) ? 503 : 502;
+      res.status(status).json({
+        error: isTransientGeminiError(err)
+          ? 'Der KI-Dienst ist aktuell stark ausgelastet. Bitte versuche es in ein paar Sekunden erneut.'
+          : `Yaki konnte den KI-Dienst gerade nicht erreichen (${message}).`,
       });
     }
   });
@@ -155,20 +232,23 @@ async function startServer() {
         .map((m) => `[${m.time}] ${m.sender}: ${m.text}`)
         .join('\n');
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
+      const summary = await runYakiTextInteraction(ai, {
         input: `Fasse diesen Chatverlauf aus "${chatName || 'Gruppe'}" kurz und übersichtlich in 3–4 Stichpunkten auf Deutsch zusammen (Was wurde besprochen, offene Fragen, Termine/Ausgaben):\n\n${transcript}`,
         system_instruction:
           'Du fasst Messenger-Chats präzise auf Deutsch in wenigen klaren Stichpunkten zusammen.',
-        store: false,
       });
 
       res.json({
-        summary: interaction.output_text?.trim() || 'Keine Zusammenfassung verfügbar.',
+        summary: summary || 'Keine Zusammenfassung verfügbar.',
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unbekannter Fehler';
-      res.status(502).json({ error: `Zusammenfassung fehlgeschlagen: ${message}` });
+      const status = isTransientGeminiError(err) ? 503 : 502;
+      res.status(status).json({
+        error: isTransientGeminiError(err)
+          ? 'Der KI-Dienst ist aktuell stark ausgelastet. Bitte versuche es gleich erneut.'
+          : `Zusammenfassung fehlgeschlagen: ${message}`,
+      });
     }
   });
 
@@ -193,18 +273,21 @@ async function startServer() {
     }
 
     try {
-      const interaction = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
+      const translatedText = await runYakiTextInteraction(ai, {
         input: `Übersetze den folgenden Messenger-Text natürlich ins ${targetLanguage}. Gib nur die reine Übersetzung aus:\n\n${text}`,
-        store: false,
       });
 
       res.json({
-        translatedText: interaction.output_text?.trim() || text,
+        translatedText: translatedText || text,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unbekannter Fehler';
-      res.status(502).json({ error: `Übersetzung fehlgeschlagen: ${message}` });
+      const status = isTransientGeminiError(err) ? 503 : 502;
+      res.status(status).json({
+        error: isTransientGeminiError(err)
+          ? 'Übersetzungsdienst aktuell stark ausgelastet. Bitte versuche es gleich erneut.'
+          : `Übersetzung fehlgeschlagen: ${message}`,
+      });
     }
   });
 

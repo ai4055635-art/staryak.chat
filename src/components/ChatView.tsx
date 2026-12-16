@@ -524,7 +524,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ audioBase64: base64, mimeType }),
               });
-              const data = (await res.json()) as { transcript?: string; error?: string };
+              const data = (await res.json().catch(() => ({}))) as {
+                transcript?: string;
+                error?: string;
+              };
               onUpdateMessage(targetChatId, msgId, (m) => ({
                 ...m,
                 voice: m.voice
@@ -566,7 +569,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: msg.text, targetLanguage: 'Deutsch' }),
       });
-      const data = (await res.json()) as { translatedText?: string; error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        translatedText?: string;
+        error?: string;
+      };
       if (!res.ok || data.error || !data.translatedText) {
         onNotify(data.error || 'Übersetzung fehlgeschlagen.');
       } else {
@@ -592,7 +598,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chatName: chat.name, messages: items }),
       });
-      const data = (await res.json()) as { summary?: string; error?: string };
+      const data = (await res.json().catch(() => ({}))) as { summary?: string; error?: string };
       if (!res.ok || data.error || !data.summary) {
         onNotify(data.error || 'Zusammenfassung fehlgeschlagen.');
       } else {

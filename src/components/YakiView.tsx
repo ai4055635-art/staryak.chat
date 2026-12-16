@@ -56,13 +56,16 @@ export const YakiView: React.FC<YakiViewProps> = ({
           history: messages.slice(-8).map((m) => ({ role: m.role, text: m.text })),
         }),
       });
-      const data = (await res.json()) as {
+      const data = (await res.json().catch(() => ({}))) as {
         text?: string;
         error?: string;
       };
 
       if (!res.ok || data.error || !data.text) {
-        setErrorMsg(data.error || 'Yaki konnte leider keine Antwort liefern.');
+        setErrorMsg(
+          data.error ||
+            `Yaki konnte leider keine Antwort liefern${!res.ok ? ` (Status ${res.status})` : ''}.`
+        );
       } else {
         onAddMessage({
           id: `yaki-a-${Date.now()}`,

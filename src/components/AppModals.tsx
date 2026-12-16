@@ -393,7 +393,7 @@ export const CallModal: React.FC<CallModalProps> = ({
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ audioBase64: base64, mimeType }),
               });
-              const d = (await res.json()) as { transcript?: string };
+              const d = (await res.json().catch(() => ({}))) as { transcript?: string };
               if (d.transcript) transcript = d.transcript;
             } catch {
               // Keep basic fallback label if transcription fails
