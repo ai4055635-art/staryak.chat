@@ -144,7 +144,7 @@ export const DEFAULT_DISCORD_SERVERS: DiscordServer[] = [
           authorInitials: 'DU',
           authorColor: '#5865F2',
           authorRoleColor: '#F59E0B',
-          text: 'Gaming-Plan & Discord-Hub aktiv. Alle Sprach- und Videokanäle sind betriebsbereit.',
+          text: 'Gaming-Plan & Gaming-Hub aktiv. Alle Sprach- und Videokanäle sind betriebsbereit.',
           time: 'Heute, 12:05',
           timestamp: Date.now() - 3000000,
           pinned: true,

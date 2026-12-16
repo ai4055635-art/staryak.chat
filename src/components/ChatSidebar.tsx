@@ -235,7 +235,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
             <button
               type="button"
               onClick={onOpenDiscordHub}
-              title="Discord-Hub · Server, Kanäle, Sprach- & Videoanrufe"
+              title="Gaming-Hub · Server, Kanäle, Sprach- & Videoanrufe"
               className="w-10 h-10 rounded-full flex items-center justify-center text-[#8B9BFF] hover:bg-[#5865F2]/20 transition-colors cursor-pointer"
             >
               <Gamepad2 className="w-5 h-5" />
