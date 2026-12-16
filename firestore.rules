@@ -55,7 +55,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'name', 'username', 'contact', 'avatarInitials', 'avatarColor',
           'avatarEmoji', 'workspace', 'ghostMode', 'secretPin', 'onboarded',
-          'aiTone', 'createdAt', 'updatedAt'
+          'aiTone', 'gamingMode', 'gamingModeOnboardingDone', 'ageConfirmed16',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && data.ownerId == userId
@@ -71,6 +72,9 @@ service cloud.firestore {
         && data.secretPin is string && data.secretPin.matches('^[0-9]{4}$')
         && data.onboarded is bool
         && data.aiTone in ['locker', 'sachlich', 'kreativ']
+        && (!('gamingMode' in data) || data.gamingMode is bool)
+        && (!('gamingModeOnboardingDone' in data) || data.gamingModeOnboardingDone is bool)
+        && (!('ageConfirmed16' in data) || data.ageConfirmed16 is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -248,11 +252,18 @@ service cloud.firestore {
         && (
           incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'username', 'contact', 'avatarInitials', 'avatarColor', 'avatarEmoji',
-            'workspace', 'ghostMode', 'secretPin', 'onboarded', 'aiTone', 'updatedAt'
+            'workspace', 'ghostMode', 'secretPin', 'onboarded', 'aiTone',
+            'gamingMode', 'gamingModeOnboardingDone', 'ageConfirmed16', 'updatedAt'
           ])
         );
 
       allow delete: if isValidId(userId) && isOwner(userId);
+
+      // Live Freshdesk agent reply signal (read-only for owning user; written exclusively by Cloud Function Admin SDK)
+      match /support_sync/{syncDocId} {
+        allow get: if isValidId(userId) && isValidId(syncDocId) && isOwner(userId);
+        allow list, create, update, delete: if false;
+      }
 
       // User's chat threads (Master Gate: parent user doc must exist)
       match /chats/{chatId} {

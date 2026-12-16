@@ -2,7 +2,7 @@
   "entities": {
     "UserProfileDoc": {
       "title": "UserProfileDoc",
-      "description": "Private StarYak Chat profile, preferences, and Secret Vault PIN owned strictly by the authenticated user.",
+      "description": "Private StarYak Chat preferences and Secret Vault PIN owned strictly by the authenticated user.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -53,6 +53,15 @@
         "aiTone": {
           "type": "string",
           "enum": ["locker", "sachlich", "kreativ"]
+        },
+        "gamingMode": {
+          "type": "boolean"
+        },
+        "gamingModeOnboardingDone": {
+          "type": "boolean"
+        },
+        "ageConfirmed16": {
+          "type": "boolean"
         },
         "createdAt": {
           "type": "string",
@@ -325,6 +334,36 @@
       },
       "required": ["ownerId", "role", "text", "time", "createdAt"]
     },
+    "SupportSyncDoc": {
+      "title": "SupportSyncDoc",
+      "description": "Real-time Freshdesk webhook push signal (users/{uid}/support_sync/latest_reply) written by Firebase Cloud Functions and read-only for the owning user.",
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "ticketId": {
+          "type": "number"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "agentName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "timestamp": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["messageId", "ticketId", "text", "agentName", "timestamp"]
+    },
     "UsernameLookupDoc": {
       "title": "UsernameLookupDoc",
       "description": "Maps unique lowercase @username handles to Firebase UID and login email for username+password sign-in.",
@@ -404,6 +443,10 @@
     "/users/{userId}/yakiMessages/{messageId}": {
       "schema": { "$ref": "#/entities/YakiMessageDoc" },
       "description": "Yaki AI assistant messages owned by the user."
+    },
+    "/users/{userId}/support_sync/{syncDocId}": {
+      "schema": { "$ref": "#/entities/SupportSyncDoc" },
+      "description": "Live Freshdesk agent reply signals (users/{uid}/support_sync/latest_reply) written by Cloud Functions."
     }
   }
 }

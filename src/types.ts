@@ -5,6 +5,25 @@ export type ChatAccentColor = 'indigo' | 'emerald' | 'amber' | 'rose' | 'sky';
 export type ChatFilterTab = 'alle' | 'ungelesen' | 'gruppen' | 'stern';
 export type MessageStatus = 'sent' | 'delivered' | 'read';
 
+export interface FreshdeskProfile {
+  contactId: string;
+  name: string;
+  email: string;
+  phone: string;
+  mobile: string;
+  company: string;
+  jobTitle: string;
+  address: string;
+}
+
+export interface SupportSyncReply {
+  messageId: string;
+  ticketId: number;
+  text: string;
+  agentName: string;
+  timestamp: number;
+}
+
 export interface UserProfile {
   name: string;
   username: string;
@@ -17,6 +36,9 @@ export interface UserProfile {
   secretPin: string;
   onboarded: boolean;
   aiTone: 'locker' | 'sachlich' | 'kreativ';
+  gamingMode?: boolean;
+  gamingModeOnboardingDone?: boolean;
+  ageConfirmed16?: boolean;
 }
 
 export interface StarNote {

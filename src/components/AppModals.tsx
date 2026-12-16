@@ -24,6 +24,15 @@ import {
   LogOut,
   RefreshCw,
   Scale,
+  LifeBuoy,
+  ShieldCheck,
+  Phone,
+  Globe,
+  KeyRound,
+  MessageSquare,
+  Gamepad2,
+  FileText,
+  Shield,
 } from 'lucide-react';
 import { ChatThread, FolderName, StarYakStore, UserProfile } from '../types';
 import {
@@ -31,6 +40,11 @@ import {
   formatVoiceDuration,
   importEncryptedBackup,
 } from '../utils/staryakUtils';
+import {
+  fetchMyFreshdeskProfile,
+  saveMyFreshdeskProfile,
+  sendSupportMessageToFreshdesk,
+} from '../services/freshdeskFunctions';
 import {
   buildMailtoHref,
   queueFirebaseTriggerEmail,
@@ -686,7 +700,7 @@ export const QRCodeModal: React.FC<QRCodeModalProps> = ({
       });
       setInviteFeedback({
         ok: true,
-        msg: `Einladung an ${trimmed} in Firebase E-Mail-Ausgang gespeichert.`,
+        msg: `Einladung an ${trimmed} wurde zum Versand vorgemerkt.`,
       });
       setInviteEmail('');
     } catch (err) {
@@ -774,7 +788,7 @@ export const QRCodeModal: React.FC<QRCodeModalProps> = ({
           >
             <label className="text-[11px] font-medium text-slate-300 flex items-center gap-1.5">
               <Mail className="w-3.5 h-3.5 text-[#FBBF24]" />
-              <span>Freund per Firebase E-Mail einladen</span>
+              <span>Freund per E-Mail einladen</span>
             </label>
             <div className="flex gap-1.5">
               <input
@@ -845,12 +859,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [name, setName] = useState(store.profile.name);
   const [username, setUsername] = useState(store.profile.username || '');
   const [pin, setPin] = useState(store.profile.secretPin);
+  const [email, setEmail] = useState(cloudUser?.email || store.profile.contact || '');
+  const [phone, setPhone] = useState('');
+  const [mobile, setMobile] = useState('');
+  const [company, setCompany] = useState('');
+  const [jobTitle, setJobTitle] = useState('');
+  const [address, setAddress] = useState('');
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
   const [backupPass, setBackupPass] = useState('');
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [emailVerified, setEmailVerified] = useState<boolean>(false);
   const [checkingMailStatus, setCheckingMailStatus] = useState(false);
   const [sendingFirebaseMail, setSendingFirebaseMail] = useState(false);
   const importRef = useRef<HTMLInputElement | null>(null);
+
+  const loadLiveFreshdeskProfile = async () => {
+    if (!cloudUser) return;
+    setProfileLoading(true);
+    try {
+      const live = await fetchMyFreshdeskProfile();
+      if (live.name) setName(live.name);
+      if (live.email) setEmail(live.email);
+      setPhone(live.phone || '');
+      setMobile(live.mobile || '');
+      setCompany(live.company || '');
+      setJobTitle(live.jobTitle || '');
+      setAddress(live.address || '');
+    } catch (err) {
+      setStatusMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Profil konnte nicht über getMyProfile geladen werden.',
+      });
+    } finally {
+      setProfileLoading(false);
+    }
+  };
 
   const checkFirebaseMailStatus = async (showFeedback = false) => {
     if (!cloudUser) return;
@@ -862,13 +906,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setStatusMsg({
           ok: res.emailVerified,
           text: res.emailVerified
-            ? 'Deine E-Mail-Adresse ist über Firebase bestätigt.'
-            : 'E-Mail noch nicht bestätigt. Bitte öffne den Link aus der Firebase-Mail.',
+            ? 'Deine E-Mail-Adresse ist bestätigt.'
+            : 'E-Mail noch nicht bestätigt. Bitte öffne den Link aus der Bestätigungs-Mail.',
         });
       }
     } catch {
       if (showFeedback) {
-        setStatusMsg({ ok: false, text: 'Firebase E-Mail-Status konnte nicht geprüft werden.' });
+        setStatusMsg({ ok: false, text: 'E-Mail-Status konnte nicht geprüft werden.' });
       }
     } finally {
       setCheckingMailStatus(false);
@@ -876,7 +920,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   useEffect(() => {
-    checkFirebaseMailStatus(false);
+    void checkFirebaseMailStatus(false);
+    void loadLiveFreshdeskProfile();
   }, [cloudUser?.uid]);
 
   const handleSendFirebaseVerification = async () => {
@@ -887,7 +932,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       await sendFirebaseVerificationEmail();
       setStatusMsg({
         ok: true,
-        text: `Firebase-Bestätigungs-E-Mail an ${cloudUser?.email || store.profile.contact} gesendet!`,
+        text: `Bestätigungs-E-Mail an ${cloudUser?.email || store.profile.contact} gesendet!`,
       });
     } catch (err) {
       setStatusMsg({
@@ -908,7 +953,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const sentTo = await sendFirebasePasswordReset(target);
       setStatusMsg({
         ok: true,
-        text: `Firebase-Passwort-Reset-E-Mail an ${sentTo} gesendet!`,
+        text: `Passwort-Reset-E-Mail an ${sentTo} gesendet!`,
       });
     } catch (err) {
       setStatusMsg({
@@ -920,23 +965,63 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (profileSaving) return;
     const cleanedPin = pin.replace(/[^0-9]/g, '').slice(0, 4);
     const trimmedName = name.trim() || store.profile.name;
     const cleanHandle = username.trim().replace(/^@+/, '').toLowerCase();
-    onUpdateProfile({
-      name: trimmedName,
-      username: cleanHandle || store.profile.username,
-      avatarInitials: trimmedName
-        .split(' ')
-        .map((w) => w[0])
-        .join('')
-        .toUpperCase()
-        .slice(0, 2),
-      secretPin: cleanedPin.length === 4 ? cleanedPin : store.profile.secretPin,
-    });
-    setStatusMsg({ ok: true, text: 'Einstellungen gespeichert.' });
+    const trimmedEmail = email.trim().toLowerCase() || store.profile.contact;
+
+    setProfileSaving(true);
+    setStatusMsg(null);
+    try {
+      if (cloudUser) {
+        const updated = await saveMyFreshdeskProfile({
+          name: trimmedName,
+          email: trimmedEmail,
+          phone: phone.trim(),
+          mobile: mobile.trim(),
+          company: company.trim(),
+          jobTitle: jobTitle.trim(),
+          address: address.trim(),
+        });
+        setName(updated.name || trimmedName);
+        setEmail(updated.email || trimmedEmail);
+        setPhone(updated.phone || '');
+        setMobile(updated.mobile || '');
+        setCompany(updated.company || '');
+        setJobTitle(updated.jobTitle || '');
+        setAddress(updated.address || '');
+      }
+
+      onUpdateProfile({
+        name: trimmedName,
+        username: cleanHandle || store.profile.username,
+        contact: trimmedEmail,
+        avatarInitials: trimmedName
+          .split(' ')
+          .map((w) => w[0])
+          .join('')
+          .toUpperCase()
+          .slice(0, 2),
+        secretPin: cleanedPin.length === 4 ? cleanedPin : store.profile.secretPin,
+      });
+
+      setStatusMsg({
+        ok: true,
+        text: cloudUser
+          ? 'Stammdaten direkt über updateMyProfile aktualisiert.'
+          : 'Einstellungen lokal gespeichert.',
+      });
+    } catch (err) {
+      setStatusMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Stammdaten konnten nicht gespeichert werden.',
+      });
+    } finally {
+      setProfileSaving(false);
+    }
   };
 
   const handleExport = async () => {
@@ -990,8 +1075,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        {/* Profile & Secret PIN */}
+        {/* Profile & Stammdaten (via getMyProfile / updateMyProfile) */}
         <form onSubmit={handleSaveProfile} className="space-y-3">
+          {cloudUser && (
+            <div className="flex items-center justify-between text-xs text-slate-400">
+              <span>{profileLoading ? 'Lade Stammdaten…' : 'Stammdaten'}</span>
+              <button
+                type="button"
+                disabled={profileLoading}
+                onClick={() => void loadLiveFreshdeskProfile()}
+                className="inline-flex items-center gap-1 text-[#8B9BFF] hover:underline cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3 h-3 ${profileLoading ? 'animate-spin' : ''}`} />
+                <span>Neu laden</span>
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs text-slate-300 mb-1">Profilname</label>
@@ -1029,20 +1129,119 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">E-Mail</label>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@domain.de"
+                className="w-full px-3.5 py-2 rounded-xl bg-[#0B0E17] border border-white/12 text-sm text-white focus:outline-none focus:border-[#8B9BFF]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">Telefon</label>
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+49 …"
+                className="w-full px-3.5 py-2 rounded-xl bg-[#0B0E17] border border-white/12 text-sm text-white focus:outline-none focus:border-[#8B9BFF]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">Mobil</label>
+              <input
+                type="tel"
+                value={mobile}
+                onChange={(e) => setMobile(e.target.value)}
+                placeholder="+49 170 …"
+                className="w-full px-3.5 py-2 rounded-xl bg-[#0B0E17] border border-white/12 text-sm text-white focus:outline-none focus:border-[#8B9BFF]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">Unternehmen</label>
+              <input
+                type="text"
+                value={company}
+                onChange={(e) => setCompany(e.target.value)}
+                placeholder="Firma / Organisation"
+                className="w-full px-3.5 py-2 rounded-xl bg-[#0B0E17] border border-white/12 text-sm text-white focus:outline-none focus:border-[#8B9BFF]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">Position</label>
+              <input
+                type="text"
+                value={jobTitle}
+                onChange={(e) => setJobTitle(e.target.value)}
+                placeholder="z. B. Projektleitung"
+                className="w-full px-3.5 py-2 rounded-xl bg-[#0B0E17] border border-white/12 text-sm text-white focus:outline-none focus:border-[#8B9BFF]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">Adresse</label>
+              <input
+                type="text"
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                placeholder="Straße, PLZ Ort"
+                className="w-full px-3.5 py-2 rounded-xl bg-[#0B0E17] border border-white/12 text-sm text-white focus:outline-none focus:border-[#8B9BFF]"
+              />
+            </div>
+          </div>
+
           <button
             type="submit"
-            className="px-5 py-2 rounded-full bg-[#6366F1] hover:bg-[#5254e0] text-white text-xs font-semibold cursor-pointer"
+            disabled={profileSaving}
+            className="px-5 py-2 rounded-full bg-[#6366F1] hover:bg-[#5254e0] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
           >
-            Profil &amp; PIN speichern
+            {profileSaving ? 'Speichert…' : 'Profil & Stammdaten speichern'}
           </button>
         </form>
 
-        {/* Cloud Database Sync (Firebase Firestore) */}
+        {/* Gaming-Modus Toggle */}
+        <div className="p-4 rounded-2xl bg-[#0B0E17] border border-white/10 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-white flex items-center gap-2">
+              <Gamepad2 className="w-4 h-4 text-[#8B9BFF] shrink-0" />
+              <span>Gaming-Modus</span>
+            </p>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Ab 16 Jahren: Server, Rollen &amp; Sprachräume zusätzlich zum Privat-Bereich.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(store.profile.gamingMode)}
+            onClick={() =>
+              onUpdateProfile({
+                gamingMode: !store.profile.gamingMode,
+                gamingModeOnboardingDone: true,
+              })
+            }
+            className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+              store.profile.gamingMode
+                ? 'bg-gradient-to-r from-[#6366F1] to-[#A855F7] border-[#8B9BFF]'
+                : 'bg-[#131726] border-white/15'
+            }`}
+          >
+            <span
+              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                store.profile.gamingMode ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+
+        {/* Cloud Database Sync */}
         <div className="p-4 rounded-2xl bg-[#0B0E17] border border-white/10 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <p className="text-sm font-semibold text-white flex items-center gap-2">
               <Cloud className="w-4 h-4 text-[#8B9BFF]" />
-              <span>Cloud-Datenbank (Firestore)</span>
+              <span>Cloud-Synchronisierung</span>
             </p>
             <span
               className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
@@ -1076,17 +1275,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           ) : (
             <p className="text-xs text-slate-400">
-              Derzeit nur lokal gespeichert. Melde dich mit E-Mail oder @benutzername an, um deine Daten in Firestore zu sichern.
+              Derzeit nur lokal gespeichert. Melde dich mit E-Mail oder @benutzername an, um deine Chats automatisch zu sichern.
             </p>
           )}
         </div>
 
-        {/* Firebase Email Integration */}
+        {/* Email Verification & Security */}
         <div className="p-4 rounded-2xl bg-[#0B0E17] border border-white/10 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <p className="text-sm font-semibold text-white flex items-center gap-2">
               <Mail className="w-4 h-4 text-[#FBBF24]" />
-              <span>Firebase E-Mail</span>
+              <span>E-Mail &amp; Kontosicherheit</span>
             </p>
             <div className="flex items-center gap-2">
               {cloudUser && (
@@ -1234,120 +1433,837 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   );
 };
 
-// 6. IMPRESSUM MODAL (§ 5 DDG)
-interface ImpressumModalProps {
+// 6. RECHTLICHES MODAL (Impressum · Datenschutz · AGB)
+export type LegalTab = 'impressum' | 'datenschutz' | 'agb';
+
+interface LegalModalProps {
+  initialTab?: LegalTab;
   onClose: () => void;
 }
 
-export const ImpressumModal: React.FC<ImpressumModalProps> = ({ onClose }) => {
+export const LegalModal: React.FC<LegalModalProps> = ({
+  initialTab = 'impressum',
+  onClose,
+}) => {
+  const [activeTab, setActiveTab] = useState<LegalTab>(initialTab);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
   return (
     <div
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg bg-[#131726] border border-white/12 rounded-3xl p-6 shadow-2xl max-h-[88vh] overflow-y-auto space-y-4 text-left"
+        className="w-full max-w-2xl bg-[#131726] border border-white/12 rounded-3xl p-6 shadow-2xl max-h-[88vh] overflow-y-auto space-y-4 text-left"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
           <h3 className="font-display font-bold text-lg text-white flex items-center gap-2">
             <Scale className="w-5 h-5 text-[#8B9BFF] shrink-0" />
-            <span>Impressum – Angaben gemäß § 5 DDG</span>
+            <span>
+              {activeTab === 'impressum'
+                ? 'Impressum – Angaben gemäß § 5 DDG'
+                : activeTab === 'datenschutz'
+                ? 'Datenschutzerklärung (Stand: Dezember 2026)'
+                : 'Allgemeine Geschäftsbedingungen (Stand: Dezember 2026)'}
+            </span>
           </h3>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Impressum schließen"
+            aria-label="Rechtliche Hinweise schließen"
             className="p-1.5 rounded-full hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="space-y-4 text-sm text-slate-300 leading-relaxed">
-          <section className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/8 space-y-1">
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-[#FBBF24]">
-              Anbieter
-            </h4>
-            <p className="text-white font-medium">
-              StarYak Studios Entwicklungen – Apps, Software &amp; Mehr
-            </p>
-            <p>Alessio Leone</p>
-            <p>Watzmannstr. 20</p>
-            <p>90471 Nürnberg</p>
-            <p>Deutschland</p>
-          </section>
-
-          <section className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/8 space-y-1">
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-[#FBBF24]">
-              Kontakt
-            </h4>
-            <p>
-              E-Mail:{' '}
-              <a
-                href="mailto:support@sseasum.eu"
-                className="text-[#8B9BFF] hover:underline"
-              >
-                support@sseasum.eu
-              </a>
-            </p>
-            <p>
-              Telefon:{' '}
-              <a
-                href="tel:+4922194899503"
-                className="text-[#8B9BFF] hover:underline"
-              >
-                0221 94899503
-              </a>
-            </p>
-            <p>
-              Website:{' '}
-              <a
-                href="https://www.sseasum.eu"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-[#8B9BFF] hover:underline"
-              >
-                www.sseasum.eu
-              </a>
-            </p>
-          </section>
-
-          <section className="space-y-1">
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-[#8B9BFF]">
-              Haftung für Inhalte
-            </h4>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Als Diensteanbieter sind wir für eigene Inhalte auf diesen Seiten nach den
-              allgemeinen Gesetzen verantwortlich. Wir sind jedoch nicht verpflichtet,
-              übermittelte oder gespeicherte fremde Informationen zu überwachen oder nach
-              Umständen zu forschen, die auf eine rechtswidrige Tätigkeit hinweisen.
-              Verpflichtungen zur Entfernung oder Sperrung der Nutzung von Informationen nach
-              den allgemeinen Gesetzen bleiben hiervon unberührt.
-            </p>
-          </section>
-
-          <section className="space-y-1">
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-[#8B9BFF]">
-              Verbraucherstreitbeilegung
-            </h4>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Wir sind nicht bereit oder verpflichtet, an Streitbeilegungsverfahren vor einer
-              Verbraucherschlichtungsstelle teilzunehmen.
-            </p>
-          </section>
-
-          <section className="space-y-1">
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-[#8B9BFF]">
-              Haftung für Links
-            </h4>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Für die Inhalte externer Links ist ausschließlich der jeweilige Anbieter oder
-              Betreiber verantwortlich. Zum Zeitpunkt der Verlinkung waren keine
-              rechtswidrigen Inhalte erkennbar.
-            </p>
-          </section>
+        {/* Tabs */}
+        <div className="grid grid-cols-3 gap-2 p-1 rounded-2xl bg-[#0B0E17] border border-white/10">
+          {(
+            [
+              { id: 'impressum', label: 'Impressum', icon: Scale },
+              { id: 'datenschutz', label: 'Datenschutz', icon: Shield },
+              { id: 'agb', label: 'AGB', icon: FileText },
+            ] as const
+          ).map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveTab(id)}
+              className={`py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                activeTab === id
+                  ? 'bg-gradient-to-r from-[#6366F1] to-[#A855F7] text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{label}</span>
+            </button>
+          ))}
         </div>
+
+        {activeTab === 'impressum' && (
+          <div className="space-y-4 text-sm text-slate-300 leading-relaxed">
+            <section className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/8 space-y-1">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[#FBBF24]">
+                Anbieter
+              </h4>
+              <p className="text-white font-medium">
+                StarYak Studios Entwicklungen – Apps, Software &amp; Mehr
+              </p>
+              <p>Projektinhaber: Alessio Leone</p>
+              <p>Watzmannstr. 20</p>
+              <p>90471 Nürnberg</p>
+              <p>Deutschland</p>
+            </section>
+
+            <section className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/8 space-y-1">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[#FBBF24]">
+                Kontakt
+              </h4>
+              <p>
+                E-Mail:{' '}
+                <a
+                  href="mailto:support@sseasum.eu"
+                  className="text-[#8B9BFF] hover:underline"
+                >
+                  support@sseasum.eu
+                </a>
+              </p>
+              <p>
+                Telefon:{' '}
+                <a
+                  href="tel:+4922194899503"
+                  className="text-[#8B9BFF] hover:underline"
+                >
+                  0221 94899503
+                </a>
+              </p>
+              <p>
+                Website:{' '}
+                <a
+                  href="https://www.sseasum.eu"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#8B9BFF] hover:underline"
+                >
+                  www.sseasum.eu
+                </a>
+              </p>
+            </section>
+
+            <section className="space-y-1">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[#8B9BFF]">
+                Haftung für Inhalte
+              </h4>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Als Diensteanbieter sind wir für eigene Inhalte auf diesen Seiten nach den
+                allgemeinen Gesetzen verantwortlich. Wir sind jedoch nicht verpflichtet,
+                übermittelte oder gespeicherte fremde Informationen zu überwachen oder nach
+                Umständen zu forschen, die auf eine rechtswidrige Tätigkeit hinweisen.
+                Verpflichtungen zur Entfernung oder Sperrung der Nutzung von Informationen nach
+                den allgemeinen Gesetzen bleiben hiervon unberührt.
+              </p>
+            </section>
+
+            <section className="space-y-1">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[#8B9BFF]">
+                Verbraucherstreitbeilegung
+              </h4>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Wir sind nicht bereit oder verpflichtet, an Streitbeilegungsverfahren vor einer
+                Verbraucherschlichtungsstelle teilzunehmen.
+              </p>
+            </section>
+
+            <section className="space-y-1">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[#8B9BFF]">
+                Haftung für Links
+              </h4>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Für die Inhalte externer Links ist ausschließlich der jeweilige Anbieter oder
+                Betreiber verantwortlich. Zum Zeitpunkt der Verlinkung waren keine
+                rechtswidrigen Inhalte erkennbar.
+              </p>
+            </section>
+          </div>
+        )}
+
+        {activeTab === 'datenschutz' && (
+          <div className="space-y-3.5 text-xs text-slate-300 leading-relaxed">
+            <section className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/8 space-y-1">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[#FBBF24]">
+                1. Verantwortlicher (Stand: Dezember 2026)
+              </h4>
+              <p className="text-white font-medium">
+                StarYak Studios Entwicklungen – Apps, Software &amp; Mehr
+              </p>
+              <p>Projektinhaber: Alessio Leone, Watzmannstr. 20, 90471 Nürnberg</p>
+              <p>E-Mail: support@sseasum.eu · Telefon: 0221 94899503</p>
+            </section>
+
+            <section className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/8 space-y-1.5">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[#8B9BFF]">
+                2. Mindestalter 16 Jahre
+              </h4>
+              <p>
+                Die Registrierung und Nutzung von StarYak Chat ist ausschließlich Personen
+                gestattet, die mindestens 16 Jahre alt sind (Art. 8 DSGVO). Bei falschen
+                Altersangaben behalten wir uns das Recht zur sofortigen Sperrung und
+                vollständigen Kontolöschung einschließlich aller zugehörigen Kontodaten vor.
+              </p>
+            </section>
+
+            <section className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/8 space-y-1.5">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[#8B9BFF]">
+                3. Serverstandort &amp; Datenübermittlung (Google Firebase – London)
+              </h4>
+              <p>
+                Für Authentifizierung, Cloud-Datenbank und Backend-Funktionen nutzen wir{' '}
+                <strong className="text-white">
+                  Google Firebase in der Region London (Vereinigtes Königreich)
+                </strong>
+                . Die Datenverarbeitung im Vereinigten Königreich stützt sich auf den{' '}
+                <strong className="text-white">
+                  Angemessenheitsbeschluss der Europäischen Kommission gemäß Art. 45 DSGVO
+                </strong>
+                . Soweit konzernweite Verarbeitungen durch Google LLC (USA) erfolgen, sind diese
+                zusätzlich durch das{' '}
+                <strong className="text-white">EU-US Data Privacy Framework (DPF)</strong> sowie{' '}
+                <strong className="text-white">Standardvertragsklauseln (SCC)</strong>{' '}
+                abgesichert.
+              </p>
+            </section>
+
+            <section className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/8 space-y-1.5">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[#8B9BFF]">
+                4. Eingesetzte Dienste &amp; Empfänger
+              </h4>
+              <ul className="list-disc list-inside space-y-1.5">
+                <li>
+                  <strong className="text-white">Cloudflare:</strong> DNS-Verwaltung, Content
+                  Delivery Network (CDN), DDoS-Schutz und Transportverschlüsselung.
+                </li>
+                <li>
+                  <strong className="text-white">Vercel:</strong> Bereitstellung und Hosting der
+                  Web-Anwendung sowie Edge-Auslieferung.
+                </li>
+                <li>
+                  <strong className="text-white">Firebase (Google):</strong> Kontoführung,
+                  E-Mail-Bestätigung, Passwort-Reset sowie Datenspeicherung in der Region London
+                  (Vereinigtes Königreich).
+                </li>
+                <li>
+                  <strong className="text-white">Lark Mail:</strong> Betrieb und Zustellung
+                  geschäftlicher und administrativer E-Mail-Kommunikation.
+                </li>
+                <li>
+                  <strong className="text-white">Freshdesk:</strong> Bearbeitung von
+                  Support-Anfragen, Ticket-Verlauf sowie Kontakt- und Stammdatenabgleich im
+                  Support-Chat.
+                </li>
+                <li>
+                  <strong className="text-white">anny AI:</strong> Bereitstellung der
+                  optionalen KI-Assistenz (Yaki) für Text-, Zusammenfassungs- und Sprachfunktionen.
+                </li>
+              </ul>
+            </section>
+
+            <section className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/8 space-y-1.5">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[#8B9BFF]">
+                5. Deine Rechte
+              </h4>
+              <p>
+                Du hast jederzeit das Recht auf Auskunft (Art. 15 DSGVO), Berichtigung (Art. 16
+                DSGVO), Löschung (Art. 17 DSGVO), Einschränkung der Verarbeitung (Art. 18 DSGVO),
+                Datenübertragbarkeit (Art. 20 DSGVO), Widerspruch (Art. 21 DSGVO) sowie Beschwerde
+                bei einer Datenschutzaufsichtsbehörde. Kontakt: support@sseasum.eu.
+              </p>
+            </section>
+          </div>
+        )}
+
+        {activeTab === 'agb' && (
+          <div className="space-y-3.5 text-xs text-slate-300 leading-relaxed">
+            <section className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/8 space-y-1">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[#FBBF24]">
+                1. Geltungsbereich &amp; Anbieter (Stand: Dezember 2026)
+              </h4>
+              <p>
+                Diese Allgemeinen Geschäftsbedingungen regeln die Nutzung von StarYak Chat durch
+                Privatpersonen. Anbieter ist StarYak Studios Entwicklungen – Apps, Software &amp;
+                Mehr, Projektinhaber: Alessio Leone, Watzmannstr. 20, 90471 Nürnberg.
+              </p>
+            </section>
+
+            <section className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/8 space-y-1.5">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[#8B9BFF]">
+                2. Mindestalter 16 Jahre &amp; Kontolöschung bei falschen Angaben
+              </h4>
+              <p>
+                Die Registrierung und Nutzung der App (einschließlich des optionalen Gaming-Modus
+                mit Servern, Rollen und Sprachräumen) setzt voraus, dass du mindestens 16 Jahre alt
+                bist. Bei der Registrierung ist dies verbindlich zu bestätigen. Bei falschen
+                Altersangaben oder bei einem Verstoß gegen das Mindestalter erfolgt ohne
+                Vorankündigung die Sperrung und vollständige Kontolöschung.
+              </p>
+            </section>
+
+            <section className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/8 space-y-1.5">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[#8B9BFF]">
+                3. Leistungsumfang &amp; Technische Dienste
+              </h4>
+              <p>
+                StarYak Chat bietet Privat-Chats, Gruppen, Umfragen, Termine, die
+                Kostenaufteilung „Wer schuldet wem?“, Sprachnachrichten, einen optionalen
+                Gaming-Modus sowie einen integrierten Support-Chat. Für Betrieb, Sicherheit,
+                Support und KI-Funktionen werden Cloudflare, Vercel, Google Firebase (Region London,
+                Vereinigtes Königreich; Angemessenheitsbeschluss Art. 45 DSGVO sowie EU-US DPF /
+                SCC), Lark Mail, Freshdesk und anny AI eingesetzt.
+              </p>
+            </section>
+
+            <section className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/8 space-y-1.5">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[#8B9BFF]">
+                4. Pflichten der Nutzenden &amp; Haftung
+              </h4>
+              <p>
+                Nutzende verpflichten sich zu einem respektvollen Umgang und dazu, keine
+                rechtswidrigen Inhalte zu verbreiten. Zugangsdaten sind geheim zu halten. Die
+                Haftung des Anbieters für leichte Fahrlässigkeit ist – außer bei Verletzung von
+                Leben, Körper, Gesundheit oder wesentlicher Vertragspflichten – ausgeschlossen.
+              </p>
+            </section>
+          </div>
+        )}
+
+        <div className="pt-2 border-t border-white/8 flex justify-end">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-5 py-2 rounded-full bg-white/10 hover:bg-white/15 text-xs text-white font-medium cursor-pointer"
+          >
+            Schließen
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface ImpressumModalProps {
+  onClose: () => void;
+}
+
+export const ImpressumModal: React.FC<ImpressumModalProps> = ({ onClose }) => (
+  <LegalModal initialTab="impressum" onClose={onClose} />
+);
+
+// 6b. OPTIONAL GAMING-MODUS ONBOARDING MODAL (nach Login)
+interface GamingOnboardingModalProps {
+  onConfirm: (enableGamingMode: boolean) => void;
+  onDecideLater: () => void;
+}
+
+export const GamingOnboardingModal: React.FC<GamingOnboardingModalProps> = ({
+  onConfirm,
+  onDecideLater,
+}) => {
+  const [selected, setSelected] = useState<'private' | 'gaming'>('private');
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+      <div className="w-full max-w-md bg-[#131726] border border-white/12 rounded-3xl p-6 shadow-2xl space-y-5 text-left">
+        <div>
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FBBF24] mb-1.5">
+            <Gamepad2 className="w-4 h-4" />
+            <span>Willkommen bei StarYak Chat</span>
+          </span>
+          <h3 className="font-display text-xl font-bold text-white">
+            Wie möchtest du StarYak nutzen?
+          </h3>
+          <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+            Du kannst deine Auswahl jederzeit später in den Einstellungen anpassen.
+          </p>
+        </div>
+
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            onClick={() => setSelected('private')}
+            className={`w-full p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3 ${
+              selected === 'private'
+                ? 'bg-[#6366F1]/18 border-[#8B9BFF] shadow-lg shadow-indigo-500/10'
+                : 'bg-[#0B0E17] border-white/10 hover:border-white/25'
+            }`}
+          >
+            <div
+              className={`w-5 h-5 rounded-full border mt-0.5 flex items-center justify-center shrink-0 ${
+                selected === 'private'
+                  ? 'border-[#8B9BFF] bg-[#6366F1]'
+                  : 'border-white/30'
+              }`}
+            >
+              {selected === 'private' && <Check className="w-3 h-3 text-white" />}
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-white">Privat</p>
+              <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
+                Privat-Chats, Gruppen, Umfragen, Termine, Ausgaben &amp; Sprachnachrichten.
+              </p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSelected('gaming')}
+            className={`w-full p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3 ${
+              selected === 'gaming'
+                ? 'bg-[#6366F1]/18 border-[#8B9BFF] shadow-lg shadow-indigo-500/10'
+                : 'bg-[#0B0E17] border-white/10 hover:border-white/25'
+            }`}
+          >
+            <div
+              className={`w-5 h-5 rounded-full border mt-0.5 flex items-center justify-center shrink-0 ${
+                selected === 'gaming'
+                  ? 'border-[#8B9BFF] bg-[#6366F1]'
+                  : 'border-white/30'
+              }`}
+            >
+              {selected === 'gaming' && <Check className="w-3 h-3 text-white" />}
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-white">
+                Privat + Gaming-Modus{' '}
+                <span className="text-[#FBBF24] font-medium">
+                  (ab 16 Jahren: Server, Rollen &amp; Sprachräume)
+                </span>
+              </p>
+              <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
+                Alle Privat-Funktionen plus zusätzliche Bereiche für Gaming-Server, Rollen und Sprachräume.
+              </p>
+            </div>
+          </button>
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+          <button
+            type="button"
+            onClick={() => onConfirm(selected === 'gaming')}
+            className="flex-1 min-h-[44px] px-5 py-2.5 rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] text-white text-sm font-semibold hover:brightness-110 transition-all cursor-pointer"
+          >
+            Auswahl speichern
+          </button>
+          <button
+            type="button"
+            onClick={onDecideLater}
+            className="min-h-[44px] px-5 py-2.5 rounded-full bg-[#0B0E17] border border-white/12 text-slate-200 hover:border-white/25 text-sm font-medium transition-colors cursor-pointer"
+          >
+            Später entscheiden
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 7. SUPPORT & SICHERHEIT MODAL
+interface SupportSecurityModalProps {
+  onClose: () => void;
+  isLoggedIn?: boolean;
+  userEmail?: string;
+  username?: string;
+  ghostMode?: boolean;
+  onToggleGhostMode?: () => void;
+  onOpenSecretVault?: () => void;
+  onOpenSettings?: () => void;
+  onOpenSupportChat?: () => void;
+}
+
+export const SupportSecurityModal: React.FC<SupportSecurityModalProps> = ({
+  onClose,
+  isLoggedIn = false,
+  userEmail = '',
+  username = '',
+  ghostMode = false,
+  onToggleGhostMode,
+  onOpenSecretVault,
+  onOpenSettings,
+  onOpenSupportChat,
+}) => {
+  const [tab, setTab] = useState<'security' | 'support'>('security');
+  const [topic, setTopic] = useState('Technisches Problem');
+  const [replyEmail, setReplyEmail] = useState(userEmail);
+  const [message, setMessage] = useState('');
+  const [sending, setSending] = useState(false);
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [securityFeedback, setSecurityFeedback] = useState<{ ok: boolean; text: string } | null>(
+    null
+  );
+
+  const supportSubject = `[StarYak Support – ${topic}]${username ? ` @${username}` : ''}`;
+  const supportBody = `${message.trim() || 'Hallo StarYak Support-Team,'}\n\n---\nKontakt-E-Mail: ${
+    replyEmail.trim() || userEmail || 'nicht angegeben'
+  }${username ? `\nBenutzername: @${username}` : ''}`;
+  const mailtoHref = buildMailtoHref('support@sseasum.eu', supportSubject, supportBody);
+
+  const handleSendSupportRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!message.trim() || sending) return;
+    setFeedback(null);
+
+    if (!isLoggedIn) {
+      window.location.href = mailtoHref;
+      setFeedback({
+        ok: true,
+        text: 'E-Mail-Programm wurde für deine Support-Anfrage geöffnet.',
+      });
+      return;
+    }
+
+    setSending(true);
+    try {
+      const formatted = `[${topic}] ${message.trim()}`;
+      await sendSupportMessageToFreshdesk(formatted);
+      setFeedback({
+        ok: true,
+        text: 'Deine Nachricht wurde direkt an den StarYak Support gesendet. Antworten erscheinen im Support-Chat.',
+      });
+      setMessage('');
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Anfrage konnte nicht übermittelt werden. Nutze alternativ den direkten Mail-Link.',
+      });
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handlePasswordReset = async () => {
+    const target = userEmail || username;
+    if (!target) return;
+    setSecurityFeedback(null);
+    try {
+      const sentTo = await sendFirebasePasswordReset(target);
+      setSecurityFeedback({
+        ok: true,
+        text: `Passwort-Reset-E-Mail wurde über Firebase an ${sentTo} gesendet.`,
+      });
+    } catch (err) {
+      setSecurityFeedback({
+        ok: false,
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Passwort-Reset-E-Mail konnte nicht gesendet werden.',
+      });
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-lg bg-[#131726] border border-white/12 rounded-3xl p-6 shadow-2xl max-h-[90vh] overflow-y-auto space-y-4 text-left"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
+          <h3 className="font-display font-bold text-lg text-white flex items-center gap-2">
+            <ShieldCheck className="w-5 h-5 text-[#8B9BFF] shrink-0" />
+            <span>Support &amp; Sicherheit</span>
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Support & Sicherheit schließen"
+            className="p-1.5 rounded-full hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Section Tabs */}
+        <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#0B0E17] border border-white/10">
+          <button
+            type="button"
+            onClick={() => setTab('security')}
+            className={`py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              tab === 'security'
+                ? 'bg-gradient-to-r from-[#6366F1] to-[#A855F7] text-white'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4" />
+            <span>Sicherheit</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('support')}
+            className={`py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              tab === 'support'
+                ? 'bg-gradient-to-r from-[#6366F1] to-[#A855F7] text-white'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <LifeBuoy className="w-4 h-4" />
+            <span>Support</span>
+          </button>
+        </div>
+
+        {tab === 'security' && (
+          <div className="space-y-3 text-xs text-slate-300 leading-relaxed">
+            <div className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/10 space-y-1.5">
+              <p className="text-sm font-semibold text-white flex items-center gap-2">
+                <Lock className="w-4 h-4 text-[#FBBF24]" />
+                <span>Konto- &amp; Datensicherheit</span>
+              </p>
+              <p>
+                Alle Chats und Profildaten werden per Firebase Authentication geschützt und in
+                Cloud Firestore strikt pro Konto isoliert. Es gibt keine Werbung und kein
+                Tracking durch Dritte.
+              </p>
+            </div>
+
+            {isLoggedIn && (
+              <div className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/10 space-y-2.5">
+                <p className="text-xs font-semibold uppercase tracking-wider text-[#8B9BFF]">
+                  Schnelle Sicherheits-Aktionen
+                </p>
+
+                {onToggleGhostMode && (
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-white font-medium">Ghost-Modus</p>
+                      <p className="text-[11px] text-slate-400">
+                        Lesebestätigungen &amp; Online-Status pausieren
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onToggleGhostMode}
+                      className={`px-3 py-1.5 rounded-full text-[11px] font-semibold cursor-pointer ${
+                        ghostMode
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/35'
+                          : 'bg-[#131726] text-slate-300 border border-white/12'
+                      }`}
+                    >
+                      {ghostMode ? 'Aktiv' : 'Aus'}
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {onOpenSecretVault && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenSecretVault();
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-[#131726] border border-white/12 hover:border-[#FBBF24] text-xs text-white font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Lock className="w-3.5 h-3.5 text-[#FBBF24]" />
+                      <span>Geheim-Chat-Ordner</span>
+                    </button>
+                  )}
+
+                  {onOpenSettings && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenSettings();
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-[#131726] border border-white/12 hover:border-[#8B9BFF] text-xs text-white font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#8B9BFF]" />
+                      <span>Backup &amp; PIN ändern</span>
+                    </button>
+                  )}
+
+                  {(userEmail || username) && (
+                    <button
+                      type="button"
+                      onClick={handlePasswordReset}
+                      className="px-3.5 py-2 rounded-xl bg-[#131726] border border-white/12 hover:border-[#8B9BFF] text-xs text-white font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5 text-[#8B9BFF]" />
+                      <span>Passwort-Reset senden</span>
+                    </button>
+                  )}
+                </div>
+
+                {securityFeedback && (
+                  <p
+                    className={`text-[11px] font-medium ${
+                      securityFeedback.ok ? 'text-emerald-400' : 'text-rose-400'
+                    }`}
+                  >
+                    {securityFeedback.text}
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/10 space-y-1.5">
+              <p className="text-xs font-semibold text-[#FBBF24]">
+                Schutzfunktionen im Chat
+              </p>
+              <ul className="list-disc list-inside space-y-1 text-slate-300">
+                <li>4-stellige PIN für vertrauliche Chats im Geheim-Ordner</li>
+                <li>Einmalansicht für Fotos &amp; einstellbare selbstlöschende Nachrichten</li>
+                <li>AES-256 verschlüsselter JSON-Export für lokale Datensicherung</li>
+              </ul>
+            </div>
+          </div>
+        )}
+
+        {tab === 'support' && (
+          <div className="space-y-3 text-xs text-slate-300">
+            <div className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/10 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-[#FBBF24]">
+                  Direkter Support-Kontakt
+                </p>
+                {onOpenSupportChat && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenSupportChat();
+                    }}
+                    className="px-3 py-1.5 rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] text-white text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>Support-Chat öffnen</span>
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-1.5 pt-0.5">
+                <a
+                  href="mailto:support@sseasum.eu"
+                  className="inline-flex items-center gap-1.5 text-[#8B9BFF] hover:underline"
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  <span>support@sseasum.eu</span>
+                </a>
+                <a
+                  href="tel:+4922194899503"
+                  className="inline-flex items-center gap-1.5 text-[#8B9BFF] hover:underline"
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>0221 94899503</span>
+                </a>
+                <a
+                  href="https://www.sseasum.eu"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-[#8B9BFF] hover:underline"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>www.sseasum.eu</span>
+                </a>
+              </div>
+            </div>
+
+            <form
+              onSubmit={handleSendSupportRequest}
+              className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/10 space-y-2.5"
+            >
+              <p className="text-sm font-semibold text-white">Nachricht an den Support</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Thema</label>
+                  <select
+                    value={topic}
+                    onChange={(e) => setTopic(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-[#131726] border border-white/12 text-xs text-white focus:outline-none"
+                  >
+                    <option value="Technisches Problem">Technisches Problem</option>
+                    <option value="Sicherheit & Konto">Sicherheit &amp; Konto</option>
+                    <option value="Datenschutz / Meldung">Datenschutz / Meldung</option>
+                    <option value="Feedback & Wunsch">Feedback &amp; Wunsch</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    Deine E-Mail (für Antwort)
+                  </label>
+                  <input
+                    type="email"
+                    value={replyEmail}
+                    onChange={(e) => setReplyEmail(e.target.value)}
+                    placeholder="name@domain.de"
+                    className="w-full px-3 py-2 rounded-xl bg-[#131726] border border-white/12 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#8B9BFF]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">
+                  Wie können wir helfen?
+                </label>
+                <textarea
+                  rows={3}
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                  placeholder="Beschreibe kurz dein Anliegen oder Sicherheitsproblem…"
+                  className="w-full px-3 py-2 rounded-xl bg-[#131726] border border-white/12 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#8B9BFF] resize-none"
+                  required
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="submit"
+                  disabled={sending}
+                  className="px-4 py-2 rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{sending ? 'Wird gesendet…' : 'Support kontaktieren'}</span>
+                </button>
+                <a
+                  href={mailtoHref}
+                  className="text-[11px] text-[#8B9BFF] hover:underline"
+                >
+                  In Mail-App öffnen
+                </a>
+              </div>
+
+              {feedback && (
+                <p
+                  className={`text-[11px] font-medium ${
+                    feedback.ok ? 'text-emerald-400' : 'text-rose-400'
+                  }`}
+                >
+                  {feedback.text}
+                </p>
+              )}
+            </form>
+
+            <div className="p-3.5 rounded-2xl bg-[#0B0E17] border border-white/10 space-y-1 text-[11px] text-slate-400">
+              <p className="font-semibold text-slate-200">Schnelle Hilfe</p>
+              <p>
+                • <strong className="text-slate-300">Geheim-PIN ändern:</strong> In
+                Einstellungen &amp; Backup (Standard-PIN ist 1234).
+              </p>
+              <p>
+                • <strong className="text-slate-300">Passwort vergessen:</strong> Im Login auf
+                „Passwort vergessen?“ tippen.
+              </p>
+            </div>
+          </div>
+        )}
 
         <div className="pt-2 border-t border-white/8 flex justify-end">
           <button

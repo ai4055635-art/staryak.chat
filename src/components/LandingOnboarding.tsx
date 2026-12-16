@@ -16,6 +16,9 @@ import {
   EyeOff,
   LogIn,
   RefreshCw,
+  MessageCircle,
+  Users,
+  Gamepad2,
 } from 'lucide-react';
 import { UserProfile } from '../types';
 import {
@@ -27,7 +30,7 @@ import {
   reloadAndCheckEmailVerified,
   sendFirebaseVerificationEmail,
 } from '../services/firebaseEmail';
-import { ImpressumModal } from './AppModals';
+import { LegalModal, LegalTab, SupportSecurityModal } from './AppModals';
 
 export interface RegisterAccountPayload {
   email: string;
@@ -37,6 +40,7 @@ export interface RegisterAccountPayload {
   avatarColor: string;
   avatarEmoji?: string;
   secretPin: string;
+  ageConfirmed16: boolean;
 }
 
 interface LandingOnboardingProps {
@@ -63,12 +67,13 @@ const AVATAR_COLORS = [
 ];
 
 const FEATURE_ITEMS = [
-  { icon: BarChart2, label: 'Umfragen' },
-  { icon: Calendar, label: 'Termine & Zusagen' },
-  { icon: Wallet, label: 'Wer schuldet wem?' },
-  { icon: Mic, label: 'Sprachnachrichten' },
-  { icon: Sparkles, label: 'KI-Hilfe' },
-  { icon: Lock, label: 'Keine Werbung' },
+  { icon: MessageCircle, label: 'Privat-Chats', desc: 'Direkt & geschützt chatten' },
+  { icon: Users, label: 'Gruppen', desc: 'Gemeinsam austauschen' },
+  { icon: BarChart2, label: 'Umfragen', desc: 'Schnell abstimmen' },
+  { icon: Calendar, label: 'Termine', desc: 'Zusagen im Blick' },
+  { icon: Wallet, label: 'Wer schuldet wem?', desc: 'Ausgaben fair teilen' },
+  { icon: Mic, label: 'Sprachnachrichten', desc: 'Anhören & nachlesen' },
+  { icon: Gamepad2, label: 'Optionaler Gaming-Modus', desc: 'Server, Rollen & Sprachräume' },
 ];
 
 export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
@@ -100,11 +105,13 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
 
   const [name, setName] = useState(profile.name || '');
   const [secretPin, setSecretPin] = useState(profile.secretPin || '1234');
+  const [ageConfirmed, setAgeConfirmed] = useState(Boolean(profile.ageConfirmed16));
   const [selectedColor, setSelectedColor] = useState(profile.avatarColor || AVATAR_COLORS[0]);
   const [selectedEmoji, setSelectedEmoji] = useState<string>('');
   const [error, setError] = useState('');
   const [verificationStatus, setVerificationStatus] = useState('');
-  const [showImpressum, setShowImpressum] = useState(false);
+  const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
+  const [showSupportSecurity, setShowSupportSecurity] = useState(false);
 
   useEffect(() => {
     if (awaitingEmailVerification) {
@@ -148,7 +155,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
         setError(res.error);
       } else {
         setResetNotice(
-          `Firebase hat eine Passwort-Reset-E-Mail an ${res.email || 'deine Adresse'} gesendet. Bitte prüfe auch deinen Spam-Ordner.`
+          `Wir haben eine E-Mail zum Zurücksetzen des Passworts an ${res.email || 'deine Adresse'} gesendet. Bitte prüfe auch deinen Spam-Ordner.`
         );
       }
     } finally {
@@ -176,6 +183,10 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
       setError('Bitte wähle ein Passwort mit mindestens 6 Zeichen.');
       return;
     }
+    if (!ageConfirmed) {
+      setError('Bitte bestätige, dass du mindestens 16 Jahre alt bist.');
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -195,6 +206,11 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
   const handleStep2CreateAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting || authLoading) return;
+    if (!ageConfirmed) {
+      setError('Bitte bestätige zuerst in Schritt 1, dass du mindestens 16 Jahre alt bist.');
+      setStep(1);
+      return;
+    }
     const trimmedName = name.trim();
     if (!trimmedName) {
       setError('Bitte gib deinen Profilnamen ein.');
@@ -218,6 +234,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
         avatarColor: selectedColor,
         avatarEmoji: selectedEmoji || undefined,
         secretPin: cleanedPin,
+        ageConfirmed16: true,
       });
       if (res.error) {
         setError(res.error);
@@ -225,7 +242,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
       }
       setVerificationStatus(
         res.verificationSent
-          ? `Firebase hat eine Bestätigungs-E-Mail an ${email.trim().toLowerCase()} gesendet.`
+          ? `Wir haben eine Bestätigungs-E-Mail an ${email.trim().toLowerCase()} gesendet.`
           : 'Konto erstellt! Du kannst die Bestätigungs-E-Mail hier jederzeit erneut senden.'
       );
       setStep(3);
@@ -244,7 +261,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
         onCompleteRegistration(true);
       } else {
         setVerificationStatus(
-          'Noch nicht bestätigt. Bitte öffne den Link in deiner Firebase-E-Mail und tippe erneut auf „Bestätigung prüfen“.'
+          'Noch nicht bestätigt. Bitte öffne den Link in deiner Bestätigungs-E-Mail und tippe erneut auf „Bestätigung prüfen“.'
         );
       }
     } catch {
@@ -261,7 +278,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
     try {
       await sendFirebaseVerificationEmail();
       setVerificationStatus(
-        `Neue Firebase-Bestätigungs-E-Mail an ${email.trim().toLowerCase() || profile.contact} gesendet!`
+        `Neue Bestätigungs-E-Mail an ${email.trim().toLowerCase() || profile.contact} gesendet!`
       );
     } catch (err) {
       setError(
@@ -298,18 +315,25 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
               Chat
             </h1>
 
-            <p className="text-slate-300/90 text-base sm:text-lg leading-relaxed max-w-md mb-8">
+            <p className="text-slate-300/90 text-base sm:text-lg leading-relaxed max-w-md mb-7">
               Vertraut wie dein Messenger. Mit mehr Privatsphäre – und Extras, die deinen Alltag leichter machen.
             </p>
 
-            <div className="flex flex-wrap items-center justify-center gap-2.5 max-w-md mb-10">
-              {FEATURE_ITEMS.map(({ icon: Icon, label }) => (
+            <div className="w-full max-w-lg grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-8 text-left">
+              {FEATURE_ITEMS.map(({ icon: Icon, label, desc }, idx) => (
                 <div
                   key={label}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#131726]/90 border border-white/10 text-sm text-slate-200 shadow-sm"
+                  className={`flex items-center gap-3 px-4 py-3 rounded-2xl bg-[#131726]/90 border border-white/10 shadow-sm ${
+                    idx === FEATURE_ITEMS.length - 1 ? 'sm:col-span-2' : ''
+                  }`}
                 >
-                  <Icon className="w-4 h-4 text-[#8B9BFF] shrink-0" />
-                  <span className="whitespace-nowrap">{label}</span>
+                  <div className="w-9 h-9 rounded-xl bg-[#6366F1]/18 border border-[#8B9BFF]/25 flex items-center justify-center shrink-0">
+                    <Icon className="w-4 h-4 text-[#8B9BFF]" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-white leading-tight">{label}</p>
+                    <p className="text-xs text-slate-400 leading-snug">{desc}</p>
+                  </div>
                 </div>
               ))}
             </div>
@@ -324,7 +348,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
                 }}
                 className="w-full min-h-[52px] px-6 py-3.5 rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] hover:brightness-110 active:scale-[0.99] transition-all text-white font-semibold text-base shadow-lg shadow-indigo-500/25 flex items-center justify-center gap-2 cursor-pointer"
               >
-                <span>Konto erstellen</span>
+                <span>Jetzt registrieren / Chat öffnen</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
 
@@ -344,7 +368,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
 
             <p className="mt-6 text-xs text-slate-400 flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-[#FBBF24]" />
-              <span>Firebase E-Mail &amp; @benutzername · Cloud-Sync inklusive</span>
+              <span>Sicher mit E-Mail oder @benutzername · Werbefrei &amp; Cloud-Sync</span>
             </p>
           </>
         )}
@@ -479,7 +503,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
               ) : (
                 <span className="text-xs text-[#FBBF24] font-medium inline-flex items-center gap-1">
                   <Mail className="w-3.5 h-3.5" />
-                  <span>Firebase E-Mail</span>
+                  <span>E-Mail-Bestätigung</span>
                 </span>
               )}
 
@@ -526,7 +550,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
                   />
                   <p className="mt-1.5 text-[11px] text-slate-400 flex items-center gap-1.5">
                     <Mail className="w-3 h-3 text-[#8B9BFF]" />
-                    <span>Bestätigung läuft direkt über Firebase E-Mail.</span>
+                    <span>Wir senden dir einen Bestätigungslink an deine E-Mail-Adresse.</span>
                   </p>
                 </div>
 
@@ -578,12 +602,25 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
                   </div>
                 </div>
 
+                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#0B0E17] border border-white/10 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={ageConfirmed}
+                    onChange={(e) => setAgeConfirmed(e.target.checked)}
+                    required
+                    className="mt-0.5 h-4 w-4 rounded border-white/25 bg-[#131726] text-[#6366F1] focus:ring-[#8B9BFF] cursor-pointer shrink-0"
+                  />
+                  <span className="text-xs text-slate-200 leading-snug">
+                    Ich bestätige, dass ich mindestens 16 Jahre alt bin.
+                  </span>
+                </label>
+
                 {error && <p className="text-xs text-rose-400 leading-relaxed">{error}</p>}
 
                 <button
                   type="submit"
-                  disabled={submitting}
-                  className="w-full min-h-[48px] rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] disabled:opacity-60 text-white font-semibold text-sm hover:brightness-110 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                  disabled={submitting || !ageConfirmed}
+                  className="w-full min-h-[48px] rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-sm hover:brightness-110 transition-all flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <span>{submitting ? 'Wird geprüft…' : 'Weiter'}</span>
                   <ArrowRight className="w-4 h-4" />
@@ -712,7 +749,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
                     E-Mail bestätigen
                   </h2>
                   <p className="text-sm text-slate-400">
-                    Klicke auf den Bestätigungslink in der Firebase-E-Mail an{' '}
+                    Klicke auf den Bestätigungslink in deiner E-Mail an{' '}
                     <span className="text-slate-200">{email || profile.contact}</span>.
                   </p>
                 </div>
@@ -721,7 +758,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
                   <Mail className="w-4 h-4 text-[#FBBF24] shrink-0 mt-0.5" />
                   <span>
                     {verificationStatus ||
-                      'Firebase hat dir einen Bestätigungslink gesendet. Bitte prüfe auch deinen Spam-Ordner.'}
+                      'Wir haben dir einen Bestätigungslink gesendet. Bitte prüfe auch deinen Spam-Ordner.'}
                   </span>
                 </div>
 
@@ -761,19 +798,48 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
         )}
       </div>
 
-      <footer className="mt-10 pt-4 border-t border-white/8 w-full max-w-md flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-slate-400 relative z-10">
+      <footer className="mt-10 pt-4 border-t border-white/8 w-full max-w-lg flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-xs text-slate-400 relative z-10">
         <span>© {new Date().getFullYear()} StarYak Studios Entwicklungen</span>
         <span aria-hidden="true" className="text-slate-600">·</span>
         <button
           type="button"
-          onClick={() => setShowImpressum(true)}
+          onClick={() => setLegalTab('impressum')}
           className="text-slate-300 hover:text-[#8B9BFF] underline-offset-4 hover:underline transition-colors cursor-pointer"
         >
           Impressum
         </button>
+        <span aria-hidden="true" className="text-slate-600">·</span>
+        <button
+          type="button"
+          onClick={() => setLegalTab('datenschutz')}
+          className="text-slate-300 hover:text-[#8B9BFF] underline-offset-4 hover:underline transition-colors cursor-pointer"
+        >
+          Datenschutz
+        </button>
+        <span aria-hidden="true" className="text-slate-600">·</span>
+        <button
+          type="button"
+          onClick={() => setLegalTab('agb')}
+          className="text-slate-300 hover:text-[#8B9BFF] underline-offset-4 hover:underline transition-colors cursor-pointer"
+        >
+          AGB
+        </button>
+        <span aria-hidden="true" className="text-slate-600">·</span>
+        <button
+          type="button"
+          onClick={() => setShowSupportSecurity(true)}
+          className="text-slate-300 hover:text-[#8B9BFF] underline-offset-4 hover:underline transition-colors cursor-pointer"
+        >
+          Support &amp; Sicherheit
+        </button>
       </footer>
 
-      {showImpressum && <ImpressumModal onClose={() => setShowImpressum(false)} />}
+      {showSupportSecurity && (
+        <SupportSecurityModal
+          onClose={() => setShowSupportSecurity(false)}
+        />
+      )}
+      {legalTab && <LegalModal initialTab={legalTab} onClose={() => setLegalTab(null)} />}
     </div>
   );
 };

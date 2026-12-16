@@ -46,17 +46,26 @@ import {
   sendFirebasePasswordReset,
   sendFirebaseVerificationEmail,
 } from './services/firebaseEmail';
+import {
+  SUPPORT_CHAT_ID,
+  fetchFreshdeskChatHistory,
+  sendSupportMessageToFreshdesk,
+  subscribeToSupportLatestReply,
+} from './services/freshdeskFunctions';
 import { LandingOnboarding, RegisterAccountPayload } from './components/LandingOnboarding';
 import { ChatSidebar } from './components/ChatSidebar';
 import { ChatView } from './components/ChatView';
 import { YakiView } from './components/YakiView';
 import {
   CallModal,
-  ImpressumModal,
+  GamingOnboardingModal,
+  LegalModal,
+  LegalTab,
   NewChatModal,
   QRCodeModal,
   SecretVaultModal,
   SettingsModal,
+  SupportSecurityModal,
 } from './components/AppModals';
 
 function mapFirebaseAuthError(err: unknown): string {
@@ -99,7 +108,8 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showQR, setShowQR] = useState(false);
   const [showVault, setShowVault] = useState(false);
-  const [showImpressum, setShowImpressum] = useState(false);
+  const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
+  const [showSupportSecurity, setShowSupportSecurity] = useState(false);
   const [activeCall, setActiveCall] = useState<{
     chatId: string;
     mode: 'audio' | 'video';
@@ -116,8 +126,39 @@ export default function App() {
   const channelRef = useRef<BroadcastChannel | null>(null);
   const applyingRemoteRef = useRef(false);
   const skipNextAuthHydrateRef = useRef(false);
+  const activeChatIdRef = useRef<string | null>(activeChatId);
+  activeChatIdRef.current = activeChatId;
   const storeRef = useRef(store);
   storeRef.current = store;
+
+  const ensureSupportThread = (chats: ChatThread[]): ChatThread[] => {
+    if (chats.some((c) => c.id === SUPPORT_CHAT_ID)) {
+      return chats;
+    }
+    const supportThread: ChatThread = {
+      id: SUPPORT_CHAT_ID,
+      name: 'StarYak Support',
+      initials: 'SY',
+      avatarColor: '#4F5BD5',
+      isGroup: false,
+      isChannel: false,
+      isStarred: true,
+      isMuted: false,
+      isArchived: false,
+      isLocked: false,
+      folder: 'Privat',
+      unreadCount: 0,
+      lastPreview: 'Direkter Support-Chat',
+      lastTime: formatTimeNow(),
+      lastTimestamp: Date.now(),
+      statusText: 'Live-Support',
+      accentColor: 'indigo',
+      disappearingTimer: 'off',
+      participants: ['Ich', 'StarYak Support'],
+      messages: [],
+    };
+    return [supportThread, ...chats];
+  };
 
   const notify = (text: string) => {
     setToast(text);
@@ -144,12 +185,16 @@ export default function App() {
       try {
         const cloudStore = await loadUserStoreFromFirestore(user.uid);
         if (cloudStore && (cloudStore.profile.onboarded || cloudStore.chats.length > 0)) {
-          setStore(cloudStore);
+          setStore({
+            ...cloudStore,
+            chats: ensureSupportThread(cloudStore.chats),
+          });
         } else {
           const local = storeRef.current;
           if (local.profile.onboarded) {
             await saveProfileToFirestore(user.uid, local.profile);
             for (const chat of local.chats) {
+              if (chat.id === SUPPORT_CHAT_ID) continue;
               await createChatInFirestore(user.uid, local.profile, chat);
               for (const msg of chat.messages) {
                 await addMessageToFirestore(user.uid, chat, msg);
@@ -158,6 +203,10 @@ export default function App() {
             for (const ym of local.yakiMessages) {
               await addYakiMessageToFirestore(user.uid, local.profile, ym);
             }
+            setStore((prev) => ({
+              ...prev,
+              chats: ensureSupportThread(prev.chats),
+            }));
           }
         }
       } catch (err) {
@@ -168,6 +217,118 @@ export default function App() {
 
     return unsubscribe;
   }, []);
+
+  // Listen live on users/{uid}/support_sync/latest_reply for real-time agent replies
+  useEffect(() => {
+    if (!authReady || !firebaseUser) return;
+
+    const unsubscribe = subscribeToSupportLatestReply(
+      firebaseUser.uid,
+      (reply) => {
+        const timeStr = new Date(reply.timestamp || Date.now()).toLocaleTimeString('de-DE', {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        const incomingMsg: ChatMessage = {
+          id: reply.messageId,
+          chatId: SUPPORT_CHAT_ID,
+          senderId: 'freshdesk-support',
+          senderName: reply.agentName || 'StarYak Support',
+          isMe: false,
+          type: 'text',
+          text: reply.text,
+          time: timeStr,
+          timestamp: reply.timestamp || Date.now(),
+          status: 'read',
+        };
+
+        let inserted = false;
+        setStore((prev) => {
+          const chatsWithSupport = ensureSupportThread(prev.chats);
+          return {
+            ...prev,
+            chats: chatsWithSupport.map((c) => {
+              if (c.id !== SUPPORT_CHAT_ID) return c;
+              if (c.messages.some((m) => m.id === incomingMsg.id)) {
+                return c;
+              }
+              inserted = true;
+              const isOpen = activeChatIdRef.current === SUPPORT_CHAT_ID;
+              return {
+                ...c,
+                messages: [...c.messages, incomingMsg],
+                lastPreview: incomingMsg.text,
+                lastTime: incomingMsg.time,
+                lastTimestamp: incomingMsg.timestamp,
+                unreadCount: isOpen ? 0 : c.unreadCount + 1,
+              };
+            }),
+          };
+        });
+
+        if (inserted && activeChatIdRef.current !== SUPPORT_CHAT_ID) {
+          notify(`Neue Antwort vom ${reply.agentName || 'StarYak Support'}`);
+        }
+      },
+      () => {
+        // Ignore if support_sync/latest_reply does not exist yet
+      }
+    );
+
+    return unsubscribe;
+  }, [authReady, firebaseUser?.uid]);
+
+  // Load ticket conversation history from Freshdesk via getChatHistory when opening Support Chat
+  useEffect(() => {
+    if (!authReady || !firebaseUser || activeChatId !== SUPPORT_CHAT_ID) return;
+    let cancelled = false;
+
+    const loadHistory = async () => {
+      try {
+        const { messages } = await fetchFreshdeskChatHistory();
+        if (cancelled || messages.length === 0) return;
+
+        setStore((prev) => {
+          const chatsWithSupport = ensureSupportThread(prev.chats);
+          return {
+            ...prev,
+            chats: chatsWithSupport.map((c) => {
+              if (c.id !== SUPPORT_CHAT_ID) return c;
+              const knownIds = new Set(messages.map((m) => m.id));
+              const pendingLocal = c.messages.filter(
+                (m) => m.isMe && m.status === 'sent' && !knownIds.has(m.id)
+              );
+              const merged = [...messages, ...pendingLocal].sort(
+                (a, b) => a.timestamp - b.timestamp
+              );
+              const last = merged[merged.length - 1];
+              return {
+                ...c,
+                messages: merged,
+                lastPreview: last?.text || c.lastPreview,
+                lastTime: last?.time || c.lastTime,
+                lastTimestamp: last?.timestamp || c.lastTimestamp,
+                unreadCount: 0,
+              };
+            }),
+          };
+        });
+      } catch (err) {
+        if (!cancelled) {
+          notify(
+            err instanceof Error
+              ? err.message
+              : 'Support-Verlauf konnte nicht geladen werden.'
+          );
+        }
+      }
+    };
+
+    void loadHistory();
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, firebaseUser?.uid, activeChatId]);
 
   // Multi-tab real-time sync via BroadcastChannel + storage event
   useEffect(() => {
@@ -238,9 +399,14 @@ export default function App() {
       const cred = await signInWithEmailAndPassword(auth, loginEmail, password);
       const cloudStore = await loadUserStoreFromFirestore(cred.user.uid);
       if (cloudStore) {
+        const hydratedProfile: UserProfile = {
+          ...cloudStore.profile,
+          onboarded: true,
+        };
         setStore({
           ...cloudStore,
-          profile: { ...cloudStore.profile, onboarded: true },
+          chats: ensureSupportThread(cloudStore.chats),
+          profile: hydratedProfile,
         });
       }
       notify(`Willkommen zurück${cloudStore?.profile.name ? `, ${cloudStore.profile.name}` : ''}!`);
@@ -277,6 +443,9 @@ export default function App() {
         avatarColor: payload.avatarColor,
         avatarEmoji: payload.avatarEmoji,
         secretPin: payload.secretPin,
+        ageConfirmed16: payload.ageConfirmed16,
+        gamingMode: false,
+        gamingModeOnboardingDone: false,
         onboarded: true,
       };
 
@@ -293,7 +462,7 @@ export default function App() {
 
       setStore({
         profile: { ...newProfile, onboarded: false },
-        chats: [],
+        chats: ensureSupportThread([]),
         yakiMessages: [],
       });
       setAwaitingEmailVerification(true);
@@ -427,7 +596,10 @@ export default function App() {
 
   const updateProfile = (updates: Partial<UserProfile>) => {
     const oldUsername = storeRef.current.profile.username;
-    const nextProfile = { ...storeRef.current.profile, ...updates };
+    const nextProfile: UserProfile = {
+      ...storeRef.current.profile,
+      ...updates,
+    };
     setStore((prev) => ({
       ...prev,
       profile: { ...prev.profile, ...updates },
@@ -460,7 +632,7 @@ export default function App() {
       ...prev,
       chats: prev.chats.map((c) => (c.id === chatId ? updater(c) : c)),
     }));
-    if (updatedChat && authReady && firebaseUser) {
+    if (updatedChat && chatId !== SUPPORT_CHAT_ID && authReady && firebaseUser) {
       updateChatInFirestore(firebaseUser.uid, updatedChat).catch(() => {});
     }
   };
@@ -500,6 +672,38 @@ export default function App() {
       ),
     }));
 
+    if (chatId === SUPPORT_CHAT_ID) {
+      if (!authReady || !firebaseUser) {
+        notify('Bitte melde dich an, um dem Support zu schreiben.');
+        return;
+      }
+      sendSupportMessageToFreshdesk(msg.text)
+        .then((res) => {
+          setStore((prev) => ({
+            ...prev,
+            chats: prev.chats.map((c) =>
+              c.id === SUPPORT_CHAT_ID
+                ? {
+                    ...c,
+                    statusText: `Ticket #${res.ticketId} · Verbunden`,
+                    messages: c.messages.map((m) =>
+                      m.id === msg.id ? { ...m, status: 'delivered' } : m
+                    ),
+                  }
+                : c
+            ),
+          }));
+        })
+        .catch((err) => {
+          notify(
+            err instanceof Error
+              ? err.message
+              : 'Nachricht konnte nicht an Freshdesk gesendet werden.'
+          );
+        });
+      return;
+    }
+
     if (updatedChat && authReady && firebaseUser) {
       addMessageToFirestore(firebaseUser.uid, updatedChat, msg).catch(() => {
         notify('Nachricht konnte nicht in Firestore gespeichert werden.');
@@ -525,7 +729,7 @@ export default function App() {
       ),
     }));
 
-    if (updatedMsg && authReady && firebaseUser) {
+    if (updatedMsg && chatId !== SUPPORT_CHAT_ID && authReady && firebaseUser) {
       updateMessageInFirestore(firebaseUser.uid, chatId, updatedMsg).catch(() => {});
     }
   };
@@ -627,7 +831,8 @@ export default function App() {
           onOpenSettings={() => setShowSettings(true)}
           onOpenQR={() => setShowQR(true)}
           onOpenSecretVault={() => setShowVault(true)}
-          onOpenImpressum={() => setShowImpressum(true)}
+          onOpenSupportSecurity={() => setShowSupportSecurity(true)}
+          onOpenLegal={(tab) => setLegalTab(tab)}
           onBackToLanding={() => updateProfile({ onboarded: false })}
           onToggleWorkspace={(mode: WorkspaceMode) => {
             updateProfile({ workspace: mode });
@@ -765,15 +970,39 @@ export default function App() {
                 <span>Geheim-Chats</span>
               </button>
             </div>
-            <footer className="mt-10 text-xs text-slate-500 flex items-center gap-2">
+            <footer className="mt-10 text-xs text-slate-500 flex flex-wrap items-center justify-center gap-2">
               <span>StarYak Studios Entwicklungen</span>
               <span aria-hidden="true">·</span>
               <button
                 type="button"
-                onClick={() => setShowImpressum(true)}
+                onClick={() => setLegalTab('impressum')}
                 className="text-slate-400 hover:text-[#8B9BFF] hover:underline cursor-pointer"
               >
                 Impressum
+              </button>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => setLegalTab('datenschutz')}
+                className="text-slate-400 hover:text-[#8B9BFF] hover:underline cursor-pointer"
+              >
+                Datenschutz
+              </button>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => setLegalTab('agb')}
+                className="text-slate-400 hover:text-[#8B9BFF] hover:underline cursor-pointer"
+              >
+                AGB
+              </button>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => setShowSupportSecurity(true)}
+                className="text-slate-400 hover:text-[#8B9BFF] hover:underline cursor-pointer"
+              >
+                Support &amp; Sicherheit
               </button>
             </footer>
           </div>
@@ -847,6 +1076,7 @@ export default function App() {
               try {
                 await saveProfileToFirestore(firebaseUser.uid, hydrated.profile);
                 for (const chat of hydrated.chats) {
+                  if (chat.id === SUPPORT_CHAT_ID) continue;
                   await createChatInFirestore(firebaseUser.uid, hydrated.profile, chat);
                   for (const msg of chat.messages) {
                     await addMessageToFirestore(firebaseUser.uid, chat, msg);
@@ -899,8 +1129,60 @@ export default function App() {
         />
       )}
 
-      {showImpressum && (
-        <ImpressumModal onClose={() => setShowImpressum(false)} />
+      {legalTab && (
+        <LegalModal initialTab={legalTab} onClose={() => setLegalTab(null)} />
+      )}
+
+      {store.profile.onboarded &&
+        !awaitingEmailVerification &&
+        firebaseUser &&
+        !store.profile.gamingModeOnboardingDone && (
+          <GamingOnboardingModal
+            onConfirm={(enableGamingMode) => {
+              updateProfile({
+                gamingMode: enableGamingMode,
+                gamingModeOnboardingDone: true,
+              });
+              notify(
+                enableGamingMode
+                  ? 'Privat + Gaming-Modus aktiviert.'
+                  : 'Privat-Modus ausgewählt.'
+              );
+            }}
+            onDecideLater={() => {
+              updateProfile({ gamingModeOnboardingDone: true });
+              notify('Du kannst den Gaming-Modus jederzeit in den Einstellungen aktivieren.');
+            }}
+          />
+        )}
+
+      {showSupportSecurity && (
+        <SupportSecurityModal
+          isLoggedIn={Boolean(firebaseUser)}
+          userEmail={firebaseUser?.email || store.profile.contact}
+          username={store.profile.username}
+          ghostMode={store.profile.ghostMode}
+          onToggleGhostMode={() => {
+            const next = !store.profile.ghostMode;
+            updateProfile({ ghostMode: next });
+            notify(
+              next
+                ? 'Ghost-Modus aktiviert: Lesebestätigung & Status pausiert.'
+                : 'Ghost-Modus deaktiviert.'
+            );
+          }}
+          onOpenSecretVault={() => setShowVault(true)}
+          onOpenSettings={() => setShowSettings(true)}
+          onOpenSupportChat={() => {
+            setStore((prev) => ({
+              ...prev,
+              chats: ensureSupportThread(prev.chats),
+            }));
+            setYakiOpen(false);
+            setActiveChatId(SUPPORT_CHAT_ID);
+          }}
+          onClose={() => setShowSupportSecurity(false)}
+        />
       )}
     </div>
   );

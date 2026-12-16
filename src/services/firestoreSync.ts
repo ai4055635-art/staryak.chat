@@ -205,10 +205,10 @@ function serializeChatMessage(uid: string, chatId: string, msg: ChatMessage, isC
   return payload;
 }
 
-function serializeProfileFields(uid: string, profile: UserProfile) {
+function serializeProfileFields(_uid: string, profile: UserProfile) {
   const cleanPin = (profile.secretPin || '1234').replace(/[^0-9]/g, '').padEnd(4, '0').slice(0, 4);
   return {
-    ownerId: uid,
+    ownerId: _uid,
     name: (profile.name || '').slice(0, 80),
     username: normalizeUsername(profile.username || '').slice(0, 32),
     contact: (profile.contact || '').slice(0, 120),
@@ -220,6 +220,9 @@ function serializeProfileFields(uid: string, profile: UserProfile) {
     secretPin: cleanPin,
     onboarded: Boolean(profile.onboarded),
     aiTone: profile.aiTone || 'locker',
+    gamingMode: Boolean(profile.gamingMode),
+    gamingModeOnboardingDone: Boolean(profile.gamingModeOnboardingDone),
+    ageConfirmed16: Boolean(profile.ageConfirmed16),
     updatedAt: serverTimestamp(),
   };
 }
@@ -248,6 +251,9 @@ export async function loadUserStoreFromFirestore(uid: string): Promise<StarYakSt
         userData.aiTone === 'sachlich' || userData.aiTone === 'kreativ'
           ? userData.aiTone
           : 'locker',
+      gamingMode: Boolean(userData.gamingMode),
+      gamingModeOnboardingDone: Boolean(userData.gamingModeOnboardingDone),
+      ageConfirmed16: Boolean(userData.ageConfirmed16),
     };
 
     const chatsPath = `users/${uid}/chats`;

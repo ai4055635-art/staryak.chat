@@ -775,7 +775,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               }
             : undefined,
       });
-      onNotify(`E-Mail für ${emailTo.trim()} in Firebase E-Mail-Ausgang gespeichert.`);
+      onNotify(`E-Mail an ${emailTo.trim()} wurde zum Versand vorgemerkt.`);
       setEmailModalMsg(null);
     } catch (err) {
       onNotify(
@@ -2152,7 +2152,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <div className="flex items-center justify-between mb-4">
               <h3 className="font-display font-bold text-base text-white flex items-center gap-2">
                 <Mail className="w-4 h-4 text-[#FBBF24]" />
-                <span>Per Firebase E-Mail senden</span>
+                <span>Per E-Mail senden</span>
               </h3>
               <button
                 type="button"
@@ -2201,7 +2201,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 disabled={emailSending}
                 className="w-full py-2.5 rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] disabled:opacity-60 text-white font-semibold text-sm cursor-pointer"
               >
-                {emailSending ? 'Wird in Firebase gespeichert…' : 'Per Firebase E-Mail senden'}
+                {emailSending ? 'Wird gesendet…' : 'Per E-Mail senden'}
               </button>
               {emailTo.trim().includes('@') && (
                 <a

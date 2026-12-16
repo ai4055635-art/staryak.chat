@@ -18,6 +18,7 @@ import {
   EyeOff,
   Check,
   Radio,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   ChatFilterTab,
@@ -38,7 +39,8 @@ interface ChatSidebarProps {
   onOpenSettings: () => void;
   onOpenQR: () => void;
   onOpenSecretVault: () => void;
-  onOpenImpressum: () => void;
+  onOpenSupportSecurity: () => void;
+  onOpenLegal: (tab: 'impressum' | 'datenschutz' | 'agb') => void;
   onBackToLanding: () => void;
   onToggleWorkspace: (mode: WorkspaceMode) => void;
   onToggleGhostMode: () => void;
@@ -69,7 +71,8 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
   onOpenSettings,
   onOpenQR,
   onOpenSecretVault,
-  onOpenImpressum,
+  onOpenSupportSecurity,
+  onOpenLegal,
   onBackToLanding,
   onToggleWorkspace,
   onToggleGhostMode,
@@ -336,6 +339,18 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
                     <span>Einstellungen &amp; Backup</span>
                   </button>
 
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenSupportSecurity();
+                    }}
+                    className="w-full px-4 py-2.5 flex items-center gap-2.5 hover:bg-white/8 transition-colors cursor-pointer text-left"
+                  >
+                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                    <span>Support &amp; Sicherheit</span>
+                  </button>
+
                   <div className="my-1.5 border-t border-white/8" />
 
                   <button
@@ -590,20 +605,42 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
         )}
       </div>
 
-      {/* Bottom Tip & Footer Impressum */}
+      {/* Bottom Tip & Legal Footer */}
       <footer className="px-4 py-2.5 text-center border-t border-white/6 shrink-0 space-y-1">
         <p className="text-[11px] text-slate-500 leading-snug">
           Tipp: Halte einen Chat gedrückt (oder Rechtsklick) für Stern, Stumm und Archiv.
         </p>
-        <div className="flex items-center justify-center gap-2 text-[11px] text-slate-500">
-          <span>StarYak Studios</span>
-          <span aria-hidden="true">·</span>
+        <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
           <button
             type="button"
-            onClick={onOpenImpressum}
+            onClick={() => onOpenLegal('impressum')}
             className="text-slate-400 hover:text-[#8B9BFF] hover:underline cursor-pointer"
           >
             Impressum
+          </button>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => onOpenLegal('datenschutz')}
+            className="text-slate-400 hover:text-[#8B9BFF] hover:underline cursor-pointer"
+          >
+            Datenschutz
+          </button>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => onOpenLegal('agb')}
+            className="text-slate-400 hover:text-[#8B9BFF] hover:underline cursor-pointer"
+          >
+            AGB
+          </button>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={onOpenSupportSecurity}
+            className="text-slate-400 hover:text-[#8B9BFF] hover:underline cursor-pointer"
+          >
+            Support &amp; Sicherheit
           </button>
         </div>
       </footer>
