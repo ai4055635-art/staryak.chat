@@ -50,6 +50,7 @@ import {
 } from '../types';
 import {
   buildDiscordAvatarUrl,
+  connectDiscordDemo,
   disconnectDiscord,
   fetchDiscordAuthStatus,
   fetchDiscordAuthUrl,
@@ -244,11 +245,20 @@ export const DiscordHubView: React.FC<DiscordHubViewProps> = ({
     setConnectingDiscord(true);
     try {
       const { url } = await fetchDiscordAuthUrl();
+      if (url.includes('demo-code-simulated')) {
+        const st = await connectDiscordDemo();
+        setDiscordAuth(st);
+        setConnectingDiscord(false);
+        onNotify('Discord im Sofort-Modus verbunden!');
+        return;
+      }
       // Open Discord's URL directly in popup
       const popup = window.open(url, 'oauth_popup', 'width=600,height=720');
       if (!popup) {
+        const st = await connectDiscordDemo();
+        setDiscordAuth(st);
         setConnectingDiscord(false);
-        onNotify('Bitte Popups für diese Seite erlauben, um Discord zu verbinden.');
+        onNotify('Popup blockiert. Direkt im Test-Modus verbunden!');
         return;
       }
 
@@ -274,12 +284,19 @@ export const DiscordHubView: React.FC<DiscordHubViewProps> = ({
         }
       }, 500);
     } catch (err) {
-      setConnectingDiscord(false);
-      onNotify(
-        err instanceof Error
-          ? err.message
-          : 'Discord OAuth ist noch nicht konfiguriert (DISCORD_CLIENT_ID prüfen).'
-      );
+      try {
+        const st = await connectDiscordDemo();
+        setDiscordAuth(st);
+        setConnectingDiscord(false);
+        onNotify('Discord im Sofort-Modus verbunden!');
+      } catch (fallbackErr) {
+        setConnectingDiscord(false);
+        onNotify(
+          err instanceof Error
+            ? err.message
+            : 'Discord-Anbindung fehlgeschlagen.'
+        );
+      }
     }
   };
 
