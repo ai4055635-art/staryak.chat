@@ -205,6 +205,34 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    // DiscordServerDoc validation blueprint
+    function isValidDiscordServer(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'initials', 'iconEmoji', 'accentColor', 'description',
+          'region', 'boostLevel', 'boostCount', 'stateJson', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'initials', 'iconEmoji', 'accentColor', 'description',
+          'region', 'boostLevel', 'boostCount', 'linkedGuildId', 'stateJson',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.initials is string && data.initials.size() <= 4
+        && data.iconEmoji is string && data.iconEmoji.size() <= 16
+        && data.accentColor is string && data.accentColor.size() <= 20
+        && data.description is string && data.description.size() <= 300
+        && data.region is string && data.region.size() <= 40
+        && data.boostLevel is number && data.boostLevel >= 0 && data.boostLevel <= 3
+        && data.boostCount is number && data.boostCount >= 0 && data.boostCount <= 1000
+        && (!('linkedGuildId' in data) || (data.linkedGuildId is string && data.linkedGuildId.size() <= 40))
+        && data.stateJson is string && data.stateJson.size() >= 2 && data.stateJson.size() <= 400000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // MailOutboxDoc validation blueprint (Firebase Trigger Email Extension schema)
     function isValidMailDoc(data) {
       return data.keys().hasAll(['ownerId', 'to', 'message', 'createdAt'])
@@ -418,6 +446,39 @@ service cloud.firestore {
 
         allow delete: if isValidId(userId)
           && isValidId(messageId)
+          && isOwner(userId);
+      }
+
+      // User's Discord/Gaming servers (Master Gate: parent user doc must exist)
+      match /discordServers/{serverId} {
+        allow get: if isValidId(userId) && isValidId(serverId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(serverId)
+          && isOwner(userId)
+          && isValidDiscordServer(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(serverId)
+          && isOwner(userId)
+          && isValidDiscordServer(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'initials', 'iconEmoji', 'accentColor', 'description',
+              'region', 'boostLevel', 'boostCount', 'linkedGuildId', 'stateJson', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isValidId(userId)
+          && isValidId(serverId)
           && isOwner(userId);
       }
     }

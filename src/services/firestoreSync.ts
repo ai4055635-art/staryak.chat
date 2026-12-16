@@ -15,7 +15,14 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { ChatMessage, ChatThread, StarYakStore, UserProfile, YakiMessage } from '../types';
+import {
+  ChatMessage,
+  ChatThread,
+  DiscordServer,
+  StarYakStore,
+  UserProfile,
+  YakiMessage,
+} from '../types';
 
 function sanitizeId(raw: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_\-]/g, '-').slice(0, 128);
@@ -655,6 +662,13 @@ export async function clearAllUserDataInFirestore(uid: string): Promise<void> {
       await Promise.all(msgSnaps.docs.map((m) => deleteDoc(m.ref)));
       await deleteDoc(chatDoc.ref);
     }
+    const discordQ = query(
+      collection(db, `users/${uid}/discordServers`),
+      where('ownerId', '==', uid),
+      limit(30)
+    );
+    const discordSnaps = await getDocs(discordQ);
+    await Promise.all(discordSnaps.docs.map((d) => deleteDoc(d.ref)));
     await clearYakiMessagesInFirestore(uid);
     if (username && isValidUsernameFormat(username)) {
       await deleteDoc(doc(db, 'usernames', username)).catch(() => {});
@@ -662,6 +676,121 @@ export async function clearAllUserDataInFirestore(uid: string): Promise<void> {
     if (userSnap.exists()) {
       await deleteDoc(userRef);
     }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function loadDiscordServersFromFirestore(uid: string): Promise<DiscordServer[]> {
+  const path = `users/${uid}/discordServers`;
+  try {
+    const q = query(collection(db, path), where('ownerId', '==', uid), limit(30));
+    const snaps = await getDocs(q);
+    const list: DiscordServer[] = [];
+    for (const d of snaps.docs) {
+      const data = d.data() as Record<string, unknown>;
+      try {
+        const parsed = JSON.parse(String(data.stateJson || '{}')) as Partial<DiscordServer>;
+        list.push({
+          id: d.id,
+          name: String(data.name || 'Server'),
+          initials: String(data.initials || 'SV'),
+          iconEmoji: String(data.iconEmoji || '🎮'),
+          accentColor: String(data.accentColor || '#5865F2'),
+          description: String(data.description || ''),
+          region: String(data.region || 'Frankfurt (EU-Central)'),
+          boostLevel: Number(data.boostLevel || 0),
+          boostCount: Number(data.boostCount || 0),
+          linkedGuildId: data.linkedGuildId ? String(data.linkedGuildId) : undefined,
+          categories: Array.isArray(parsed.categories) ? parsed.categories : [],
+          channels: Array.isArray(parsed.channels) ? parsed.channels : [],
+          roles: Array.isArray(parsed.roles) ? parsed.roles : [],
+          members: Array.isArray(parsed.members) ? parsed.members : [],
+          messagesByChannel:
+            parsed.messagesByChannel && typeof parsed.messagesByChannel === 'object'
+              ? parsed.messagesByChannel
+              : {},
+          invites: Array.isArray(parsed.invites) ? parsed.invites : [],
+        });
+      } catch {
+        // Ignore malformed server doc
+      }
+    }
+    return list;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveDiscordServerToFirestore(
+  uid: string,
+  profile: UserProfile,
+  server: DiscordServer
+): Promise<void> {
+  const serverId = sanitizeId(server.id);
+  const path = `users/${uid}/discordServers/${serverId}`;
+  try {
+    const stateJson = JSON.stringify({
+      categories: server.categories,
+      channels: server.channels,
+      roles: server.roles,
+      members: server.members,
+      messagesByChannel: server.messagesByChannel,
+      invites: server.invites,
+    }).slice(0, 395000);
+
+    const payload: Record<string, unknown> = {
+      ownerId: uid,
+      name: (server.name || 'Server').slice(0, 100),
+      initials: (server.initials || 'SV').slice(0, 4),
+      iconEmoji: (server.iconEmoji || '🎮').slice(0, 16),
+      accentColor: (server.accentColor || '#5865F2').slice(0, 20),
+      description: (server.description || '').slice(0, 300),
+      region: (server.region || 'Frankfurt (EU-Central)').slice(0, 40),
+      boostLevel: Math.max(0, Math.min(3, Number(server.boostLevel) || 0)),
+      boostCount: Math.max(0, Math.min(1000, Number(server.boostCount) || 0)),
+      stateJson,
+      updatedAt: serverTimestamp(),
+    };
+    if (server.linkedGuildId) {
+      payload.linkedGuildId = server.linkedGuildId.slice(0, 40);
+    }
+
+    const userRef = doc(db, 'users', uid);
+    const serverRef = doc(db, 'users', uid, 'discordServers', serverId);
+    const [userSnap, serverSnap] = await Promise.all([getDoc(userRef), getDoc(serverRef)]);
+
+    const batch = writeBatch(db);
+    if (!userSnap.exists()) {
+      batch.set(userRef, {
+        ...serializeProfileFields(uid, profile),
+        createdAt: serverTimestamp(),
+      });
+    }
+    if (!serverSnap.exists()) {
+      batch.set(serverRef, {
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      const updatePatch = { ...payload };
+      delete updatePatch.ownerId;
+      batch.update(serverRef, updatePatch);
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteDiscordServerFromFirestore(
+  uid: string,
+  serverId: string
+): Promise<void> {
+  const safeId = sanitizeId(serverId);
+  const path = `users/${uid}/discordServers/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'discordServers', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

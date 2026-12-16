@@ -19,6 +19,7 @@ import {
   Check,
   Radio,
   ShieldCheck,
+  Gamepad2,
 } from 'lucide-react';
 import {
   ChatFilterTab,
@@ -35,6 +36,7 @@ interface ChatSidebarProps {
   yakiOpen: boolean;
   onSelectChat: (chatId: string) => void;
   onOpenYaki: () => void;
+  onOpenDiscordHub?: () => void;
   onOpenNewChat: () => void;
   onOpenSettings: () => void;
   onOpenQR: () => void;
@@ -67,6 +69,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
   yakiOpen,
   onSelectChat,
   onOpenYaki,
+  onOpenDiscordHub,
   onOpenNewChat,
   onOpenSettings,
   onOpenQR,
@@ -226,6 +229,18 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
             )}
             <span>{profile.workspace}</span>
           </button>
+
+          {/* Discord & Gaming-Hub Button (Gaming Plan only & 16+) */}
+          {onOpenDiscordHub && profile.ageGroup !== 'under_16' && profile.gamingMode && (
+            <button
+              type="button"
+              onClick={onOpenDiscordHub}
+              title="Discord-Hub · Server, Kanäle, Sprach- & Videoanrufe"
+              className="w-10 h-10 rounded-full flex items-center justify-center text-[#8B9BFF] hover:bg-[#5865F2]/20 transition-colors cursor-pointer"
+            >
+              <Gamepad2 className="w-5 h-5" />
+            </button>
+          )}
 
           {/* Yaki AI Sparkles Button */}
           <button
@@ -461,6 +476,32 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
             className="text-purple-300 hover:text-white underline cursor-pointer ml-2"
           >
             Aus
+          </button>
+        </div>
+      )}
+
+      {/* Discord Server & Voice/Video Hub Shortcut (Gaming Plan only & 16+) */}
+      {onOpenDiscordHub && profile.ageGroup !== 'under_16' && profile.gamingMode && (
+        <div className="mx-3 mt-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenDiscordHub}
+            className="w-full px-3.5 py-2.5 rounded-2xl bg-[#5865F2]/15 hover:bg-[#5865F2]/25 border border-[#5865F2]/35 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <span className="w-8 h-8 rounded-xl bg-[#5865F2] flex items-center justify-center text-white shrink-0">
+                <Gamepad2 className="w-4 h-4" />
+              </span>
+              <span className="text-left min-w-0">
+                <span className="block text-xs font-bold text-white truncate">
+                  Discord &amp; Server-Hub
+                </span>
+                <span className="block text-[11px] text-[#C7D2FE] truncate">
+                  Server, Kanäle, Voice &amp; Videoanruf
+                </span>
+              </span>
+            </span>
+            <span className="text-xs font-semibold text-[#8B9BFF] shrink-0">Öffnen</span>
           </button>
         </div>
       )}

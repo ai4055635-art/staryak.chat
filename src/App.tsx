@@ -7,10 +7,11 @@ import {
   updateProfile as updateFirebaseProfile,
   User,
 } from 'firebase/auth';
-import { Sparkles, Lock, MessageSquarePlus } from 'lucide-react';
+import { Sparkles, Lock, MessageSquarePlus, Gamepad2 } from 'lucide-react';
 import {
   ChatMessage,
   ChatThread,
+  DiscordServer,
   FolderName,
   StarYakStore,
   UserProfile,
@@ -18,6 +19,11 @@ import {
   YakiMessage,
 } from './types';
 import { INITIAL_STORE } from './data/initialData';
+import {
+  DEFAULT_DISCORD_SERVERS,
+  loadLocalDiscordServers,
+  saveLocalDiscordServers,
+} from './data/discordDefaults';
 import {
   clearStore,
   formatTimeNow,
@@ -33,10 +39,13 @@ import {
   clearAllUserDataInFirestore,
   clearYakiMessagesInFirestore,
   createChatInFirestore,
+  deleteDiscordServerFromFirestore,
   isValidUsernameFormat,
+  loadDiscordServersFromFirestore,
   loadUserStoreFromFirestore,
   normalizeUsername,
   resolveEmailForUsername,
+  saveDiscordServerToFirestore,
   saveProfileToFirestore,
   updateChatInFirestore,
   updateMessageInFirestore,
@@ -59,6 +68,7 @@ import { PendingParentWaitingView } from './components/ParentalVerificationViews
 import { ChatSidebar } from './components/ChatSidebar';
 import { ChatView } from './components/ChatView';
 import { YakiView } from './components/YakiView';
+import { DiscordHubView } from './components/DiscordHubView';
 import {
   CallModal,
   GamingOnboardingModal,
@@ -97,6 +107,10 @@ function mapFirebaseAuthError(err: unknown): string {
 
 export default function App() {
   const [store, setStore] = useState<StarYakStore>(() => loadStore());
+  const [discordServers, setDiscordServers] = useState<DiscordServer[]>(() =>
+    loadLocalDiscordServers()
+  );
+  const [discordHubOpen, setDiscordHubOpen] = useState(false);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [yakiOpen, setYakiOpen] = useState(false);
 
@@ -270,6 +284,15 @@ export default function App() {
         console.error('Firestore Sync Fehler:', err);
         notify('Cloud-Daten konnten gerade nicht geladen werden.');
       }
+
+      try {
+        const cloudDiscord = await loadDiscordServersFromFirestore(user.uid);
+        if (cloudDiscord.length > 0) {
+          setDiscordServers(cloudDiscord);
+        }
+      } catch {
+        // Fallback to local Discord servers if subcollection doesn't exist yet
+      }
     });
 
     return unsubscribe;
@@ -441,6 +464,39 @@ export default function App() {
     }
     channelRef.current?.postMessage({ type: 'SYNC_STORE', store });
   }, [store]);
+
+  useEffect(() => {
+    saveLocalDiscordServers(discordServers);
+  }, [discordServers]);
+
+  const handleUpdateDiscordServers = (
+    updater: (prev: DiscordServer[]) => DiscordServer[]
+  ) => {
+    const prevList = discordServers;
+    const nextList = updater(prevList);
+    setDiscordServers(nextList);
+
+    if (authReady && firebaseUser) {
+      const nextIds = new Set(nextList.map((s) => s.id));
+      for (const oldSrv of prevList) {
+        if (!nextIds.has(oldSrv.id)) {
+          void deleteDiscordServerFromFirestore(firebaseUser.uid, oldSrv.id).catch(
+            () => {}
+          );
+        }
+      }
+      for (const nextSrv of nextList) {
+        const prevSrv = prevList.find((s) => s.id === nextSrv.id);
+        if (!prevSrv || prevSrv !== nextSrv) {
+          void saveDiscordServerToFirestore(
+            firebaseUser.uid,
+            storeRef.current.profile,
+            nextSrv
+          ).catch(() => {});
+        }
+      }
+    }
+  };
 
   const handlePasswordLogin = async (
     identifier: string,
@@ -633,6 +689,8 @@ export default function App() {
     setAwaitingEmailVerification(false);
     setShowLandingPreview(false);
     setStore(INITIAL_STORE);
+    setDiscordServers(DEFAULT_DISCORD_SERVERS);
+    setDiscordHubOpen(false);
     setActiveChatId(null);
     setYakiOpen(false);
     setShowSettings(false);
@@ -980,6 +1038,37 @@ export default function App() {
     );
   }
 
+  const openDiscordHub = () => {
+    if (store.profile.ageGroup === 'under_16') {
+      notify('Der Discord & Gaming-Hub steht erst ab 16 Jahren zur Verfügung.');
+      return;
+    }
+    if (!store.profile.gamingMode) {
+      notify('Der Discord & Hub ist nur im Gaming-Plan verfügbar. Bitte aktiviere den Gaming-Modus in den Einstellungen.');
+      return;
+    }
+    setDiscordHubOpen(true);
+  };
+
+  if (discordHubOpen && store.profile.ageGroup !== 'under_16') {
+    return (
+      <>
+        <DiscordHubView
+          profile={store.profile}
+          servers={discordServers}
+          onUpdateServers={handleUpdateDiscordServers}
+          onBackToChats={() => setDiscordHubOpen(false)}
+          onNotify={notify}
+        />
+        {toast && (
+          <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-[#131726] border border-[#8B9BFF]/40 text-xs sm:text-sm text-white shadow-2xl pointer-events-none">
+            {toast}
+          </div>
+        )}
+      </>
+    );
+  }
+
   const showSidebarOnMobile = !activeChatId && !yakiOpen;
   const showDetailOnMobile = Boolean(activeChatId || yakiOpen);
 
@@ -1001,6 +1090,7 @@ export default function App() {
             setYakiOpen(true);
             setActiveChatId(null);
           }}
+          onOpenDiscordHub={openDiscordHub}
           onOpenNewChat={() => setShowNewChat(true)}
           onOpenSettings={() => setShowSettings(true)}
           onOpenQR={() => setShowQR(true)}
@@ -1143,6 +1233,16 @@ export default function App() {
                 <Lock className="w-4 h-4 text-[#FBBF24]" />
                 <span>Geheim-Chats</span>
               </button>
+              {store.profile.ageGroup !== 'under_16' && store.profile.gamingMode && (
+                <button
+                  type="button"
+                  onClick={openDiscordHub}
+                  className="px-5 py-2.5 rounded-full bg-[#5865F2] hover:bg-[#4752C4] text-white text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <Gamepad2 className="w-4 h-4" />
+                  <span>Discord &amp; Server-Hub</span>
+                </button>
+              )}
             </div>
             <footer className="mt-10 text-xs text-slate-500 flex flex-wrap items-center justify-center gap-2">
               <span>StarYak Studios Entwicklungen</span>

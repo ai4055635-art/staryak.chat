@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import cookieParser from 'cookie-parser';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
@@ -7,6 +8,7 @@ import {
   handleSendParentalOtp,
   handleVerifyParentalOtp,
 } from './server/parentalService';
+import { registerDiscordRoutes } from './server/discordService';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -136,8 +138,12 @@ async function runYakiTextInteraction(
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
 
   app.use(express.json({ limit: '15mb' }));
+  app.use(cookieParser());
+
+  registerDiscordRoutes(app);
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });

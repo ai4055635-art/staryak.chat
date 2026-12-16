@@ -451,6 +451,79 @@
         }
       },
       "required": ["ownerId", "to", "message", "createdAt"]
+    },
+    "DiscordServerDoc": {
+      "title": "DiscordServerDoc",
+      "description": "User-owned Discord/Gaming server configuration (channels, categories, roles, members, invites, and channel messages).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "initials": {
+          "type": "string",
+          "maxLength": 4
+        },
+        "iconEmoji": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "accentColor": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "region": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "boostLevel": {
+          "type": "number"
+        },
+        "boostCount": {
+          "type": "number"
+        },
+        "linkedGuildId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "stateJson": {
+          "type": "string",
+          "maxLength": 400000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "initials",
+        "iconEmoji",
+        "accentColor",
+        "description",
+        "region",
+        "boostLevel",
+        "boostCount",
+        "stateJson",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -481,6 +554,10 @@
     "/users/{userId}/support_sync/{syncDocId}": {
       "schema": { "$ref": "#/entities/SupportSyncDoc" },
       "description": "Live Freshdesk agent reply signals (users/{uid}/support_sync/latest_reply) written by Cloud Functions."
+    },
+    "/users/{userId}/discordServers/{serverId}": {
+      "schema": { "$ref": "#/entities/DiscordServerDoc" },
+      "description": "User-owned Discord/Gaming servers and channel/voice configuration."
     }
   }
 }

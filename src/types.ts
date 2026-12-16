@@ -188,3 +188,163 @@ export interface StarYakStore {
   chats: ChatThread[];
   yakiMessages: YakiMessage[];
 }
+
+export type DiscordChannelType =
+  | 'text'
+  | 'announcement'
+  | 'voice'
+  | 'video'
+  | 'stage'
+  | 'forum';
+
+export type DiscordPresenceStatus = 'online' | 'idle' | 'dnd' | 'invisible';
+
+export type DiscordPermissionKey =
+  | 'admin'
+  | 'manage_channels'
+  | 'manage_roles'
+  | 'manage_server'
+  | 'send_messages'
+  | 'voice_video'
+  | 'screen_share'
+  | 'moderate_members';
+
+export interface DiscordRole {
+  id: string;
+  name: string;
+  color: string;
+  hoist: boolean;
+  mentionable: boolean;
+  permissions: DiscordPermissionKey[];
+}
+
+export interface DiscordMember {
+  id: string;
+  name: string;
+  username: string;
+  avatarInitials: string;
+  avatarColor: string;
+  status: DiscordPresenceStatus;
+  activity?: string;
+  roleIds: string[];
+  isBot?: boolean;
+  isOwner?: boolean;
+  mutedInVoice?: boolean;
+  deafenedInVoice?: boolean;
+}
+
+export interface DiscordCategory {
+  id: string;
+  name: string;
+  collapsed?: boolean;
+}
+
+export interface DiscordChannel {
+  id: string;
+  categoryId: string;
+  name: string;
+  type: DiscordChannelType;
+  topic: string;
+  slowmodeSec?: number;
+  nsfw?: boolean;
+  bitrateKbps?: number;
+  userLimit?: number;
+  linkedDiscordChannelId?: string;
+}
+
+export interface DiscordThreadReply {
+  id: string;
+  authorName: string;
+  authorInitials: string;
+  authorColor: string;
+  text: string;
+  time: string;
+}
+
+export interface DiscordMessage {
+  id: string;
+  channelId: string;
+  authorId: string;
+  authorName: string;
+  authorInitials: string;
+  authorColor: string;
+  authorRoleColor?: string;
+  isMe?: boolean;
+  isBot?: boolean;
+  text: string;
+  time: string;
+  timestamp: number;
+  pinned?: boolean;
+  edited?: boolean;
+  replyTo?: {
+    messageId: string;
+    authorName: string;
+    preview: string;
+  };
+  attachmentUrl?: string;
+  attachmentType?: 'image' | 'gif' | 'link';
+  poll?: PollData;
+  reactions?: Record<string, string[]>;
+  threadReplies?: DiscordThreadReply[];
+}
+
+export interface DiscordInvite {
+  id: string;
+  code: string;
+  url: string;
+  channelName: string;
+  expiresInLabel: string;
+  uses: number;
+  maxUses: number;
+  createdAt: string;
+}
+
+export interface DiscordServer {
+  id: string;
+  name: string;
+  initials: string;
+  iconEmoji: string;
+  accentColor: string;
+  description: string;
+  region: string;
+  boostLevel: number;
+  boostCount: number;
+  linkedGuildId?: string;
+  categories: DiscordCategory[];
+  channels: DiscordChannel[];
+  roles: DiscordRole[];
+  members: DiscordMember[];
+  messagesByChannel: Record<string, DiscordMessage[]>;
+  invites: DiscordInvite[];
+}
+
+export interface DiscordAuthUser {
+  id: string;
+  username: string;
+  global_name?: string | null;
+  avatar?: string | null;
+  email?: string | null;
+  verified?: boolean;
+  premium_type?: number;
+}
+
+export interface DiscordAuthStatus {
+  connected: boolean;
+  configured: boolean;
+  botConfigured: boolean;
+  redirectUri: string;
+  botInviteUrl: string | null;
+  user: DiscordAuthUser | null;
+}
+
+export interface RemoteDiscordGuild {
+  id: string;
+  name: string;
+  icon: string | null;
+  owner: boolean;
+  canManage: boolean;
+  memberCount: number;
+  botInGuild: boolean;
+  botInviteUrl: string | null;
+}
+
