@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BarChart2,
   Calendar,
@@ -21,7 +21,7 @@ import {
   Gamepad2,
 } from 'lucide-react';
 import { AgeGroup, UserProfile } from '../types';
-import { calculateExactAge, isDisposableEmail } from '../utils/ageAndEmail';
+import { calculateExactAge, getBerlinTodayISO, isDisposableEmail } from '../utils/ageAndEmail';
 import {
   isUsernameAvailable,
   isValidUsernameFormat,
@@ -62,6 +62,7 @@ interface LandingOnboardingProps {
   }>;
   onCompleteRegistration: (verified?: boolean) => void;
   onPasswordReset: (identifier: string) => Promise<{ email?: string; error?: string }>;
+  onReturnToChat?: () => void;
 }
 
 const AVATAR_COLORS = [
@@ -93,6 +94,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
   onPasswordRegister,
   onCompleteRegistration,
   onPasswordReset,
+  onReturnToChat,
 }) => {
   const [view, setView] = useState<'landing' | 'login' | 'register'>(
     awaitingEmailVerification ? 'register' : 'landing'
@@ -124,9 +126,17 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
   const [showSupportSecurity, setShowSupportSecurity] = useState(false);
 
-  const todayISO = new Date().toISOString().slice(0, 10);
+  const todayISO = getBerlinTodayISO();
   const computedAge = birthDate ? calculateExactAge(birthDate) : null;
   const isUnder16 = computedAge !== null && computedAge < 16;
+  const prevIsUnder16Ref = useRef(isUnder16);
+
+  useEffect(() => {
+    if (prevIsUnder16Ref.current !== isUnder16) {
+      prevIsUnder16Ref.current = isUnder16;
+      setConsentChecked(false);
+    }
+  }, [isUnder16]);
 
   useEffect(() => {
     if (awaitingEmailVerification) {
@@ -402,31 +412,44 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
             </div>
 
             <div className="w-full max-w-sm flex flex-col gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setError('');
-                  setStep(1);
-                  setView('register');
-                }}
-                className="w-full min-h-[52px] px-6 py-3.5 rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] hover:brightness-110 active:scale-[0.99] transition-all text-white font-semibold text-base shadow-lg shadow-indigo-500/25 flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <span>Jetzt registrieren / Chat öffnen</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+              {onReturnToChat ? (
+                <button
+                  type="button"
+                  onClick={onReturnToChat}
+                  className="w-full min-h-[52px] px-6 py-3.5 rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] hover:brightness-110 active:scale-[0.99] transition-all text-white font-semibold text-base shadow-lg shadow-indigo-500/25 flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span>Zurück zu meinen Chats</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError('');
+                      setStep(1);
+                      setView('register');
+                    }}
+                    className="w-full min-h-[52px] px-6 py-3.5 rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] hover:brightness-110 active:scale-[0.99] transition-all text-white font-semibold text-base shadow-lg shadow-indigo-500/25 flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <span>Jetzt registrieren / Chat öffnen</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setError('');
-                  setResetNotice('');
-                  setView('login');
-                }}
-                className="w-full min-h-[48px] px-6 py-3 rounded-full bg-[#131726]/95 border border-white/15 hover:border-[#8B9BFF] transition-all text-slate-100 font-medium text-sm flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <LogIn className="w-4 h-4 text-[#8B9BFF]" />
-                <span>Mit E-Mail oder @benutzername anmelden</span>
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError('');
+                      setResetNotice('');
+                      setView('login');
+                    }}
+                    className="w-full min-h-[48px] px-6 py-3 rounded-full bg-[#131726]/95 border border-white/15 hover:border-[#8B9BFF] transition-all text-slate-100 font-medium text-sm flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <LogIn className="w-4 h-4 text-[#8B9BFF]" />
+                    <span>Mit E-Mail oder @benutzername anmelden</span>
+                  </button>
+                </>
+              )}
             </div>
 
             <p className="mt-6 text-xs text-slate-400 flex items-center gap-1.5">
@@ -902,7 +925,11 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
                     onClick={() => onCompleteRegistration(false)}
                     className="text-xs text-slate-300 hover:text-white inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <span>Später bestätigen &amp; loschatten</span>
+                    <span>
+                      {isUnder16 || profile.ageGroup === 'under_16'
+                        ? 'Weiter zur Eltern-Bestätigung'
+                        : 'Später bestätigen & loschatten'}
+                    </span>
                     <Sparkles className="w-3.5 h-3.5 text-[#FBBF24]" />
                   </button>
                 </div>

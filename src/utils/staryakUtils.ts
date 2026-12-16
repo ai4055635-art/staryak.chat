@@ -128,7 +128,8 @@ export function calculateExpensesSummary(
 }
 
 export function downloadICSFile(title: string, dateISO: string, location: string): void {
-  const start = new Date(dateISO);
+  const parsed = new Date(dateISO);
+  const start = isNaN(parsed.getTime()) ? new Date() : parsed;
   const end = new Date(start.getTime() + 2 * 60 * 60 * 1000);
   const fmt = (d: Date) =>
     d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
@@ -149,11 +150,17 @@ export function downloadICSFile(title: string, dateISO: string, location: string
     'END:VCALENDAR',
   ].join('\r\n');
 
+  const safeSlug =
+    title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/gi, '-')
+      .replace(/^-|-$/g, '') || 'termin';
+
   const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${title.toLowerCase().replace(/[^a-z0-9]+/gi, '-')}.ics`;
+  a.download = `${safeSlug}.ics`;
   document.body.appendChild(a);
   a.click();
   a.remove();

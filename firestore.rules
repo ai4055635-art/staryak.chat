@@ -291,7 +291,15 @@ service cloud.firestore {
               || (
                 incoming().accountStatus == 'active'
                 && incoming().parentVerificationId is string
-                && incoming().parentVerificationId.matches('^otp-[a-f0-9]{12}$')
+                && (
+                  incoming().parentVerificationId.matches('^otp-[a-f0-9]{12}$')
+                  || (
+                    'parentVerificationId' in existing()
+                    && existing().parentVerificationId is string
+                    && existing().parentVerificationId.size() > 0
+                    && incoming().parentVerificationId == existing().parentVerificationId
+                  )
+                )
                 && incoming().verifiedAt is number
                 && incoming().verifiedAt > 0
               )
@@ -304,8 +312,8 @@ service cloud.firestore {
             'workspace', 'ghostMode', 'secretPin', 'onboarded', 'aiTone',
             'gamingMode', 'gamingModeOnboardingDone', 'ageConfirmed16',
             'birthDate', 'ageGroup', 'parentEmail', 'parentVerificationStatus',
-            'accountStatus', 'parentVerificationId', 'verifiedAt', 'minorSafetyMode',
-            'updatedAt'
+            'accountStatus', 'parentVerificationId', 'parentRejectionReason',
+            'verifiedAt', 'minorSafetyMode', 'diditSessionId', 'updatedAt'
           ])
         );
 
@@ -383,7 +391,7 @@ service cloud.firestore {
             && (
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'text', 'status', 'deletedForAll', 'translatedText', 'reminderText',
-                'reactions', 'media', 'poll', 'event', 'updatedAt'
+                'reactions', 'voice', 'media', 'poll', 'event', 'updatedAt'
               ])
             );
 

@@ -111,25 +111,41 @@ export async function updateUsernameInFirestore(
 }
 
 function serializeChatThread(uid: string, chat: ChatThread, isCreate: boolean) {
+  const validFolder =
+    chat.folder === 'Arbeit' || chat.folder === 'Familie' || chat.folder === 'Kanäle'
+      ? chat.folder
+      : 'Privat';
+  const validAccent =
+    chat.accentColor === 'emerald' ||
+    chat.accentColor === 'amber' ||
+    chat.accentColor === 'rose' ||
+    chat.accentColor === 'sky'
+      ? chat.accentColor
+      : 'indigo';
+  const validTimer =
+    chat.disappearingTimer === '24h' ||
+    chat.disappearingTimer === '7d' ||
+    chat.disappearingTimer === '90d'
+      ? chat.disappearingTimer
+      : 'off';
+
   const base: Record<string, unknown> = {
     ownerId: uid,
     name: (chat.name || 'Chat').slice(0, 100),
     initials: (chat.initials || 'SY').slice(0, 4),
     avatarColor: (chat.avatarColor || '#4F5BD5').slice(0, 20),
-    isGroup: Boolean(chat.isGroup),
-    isChannel: Boolean(chat.isChannel),
     isStarred: Boolean(chat.isStarred),
     isMuted: Boolean(chat.isMuted),
     isArchived: Boolean(chat.isArchived),
     isLocked: Boolean(chat.isLocked),
-    folder: chat.folder,
+    folder: validFolder,
     unreadCount: Math.max(0, Math.min(100000, Number(chat.unreadCount) || 0)),
     lastPreview: (chat.lastPreview || '').slice(0, 300),
     lastTime: (chat.lastTime || '').slice(0, 20),
     lastTimestamp: Number(chat.lastTimestamp) || Date.now(),
     statusText: (chat.statusText || 'Online').slice(0, 140),
-    accentColor: chat.accentColor || 'indigo',
-    disappearingTimer: chat.disappearingTimer || 'off',
+    accentColor: validAccent,
+    disappearingTimer: validTimer,
     participants: (chat.participants || []).slice(0, 25).map((p) => String(p).slice(0, 80)),
     updatedAt: serverTimestamp(),
   };
@@ -145,6 +161,8 @@ function serializeChatThread(uid: string, chat: ChatThread, isCreate: boolean) {
   }
 
   if (isCreate) {
+    base.isGroup = Boolean(chat.isGroup);
+    base.isChannel = Boolean(chat.isChannel);
     base.createdAt = serverTimestamp();
   }
 
@@ -207,6 +225,23 @@ function serializeChatMessage(uid: string, chatId: string, msg: ChatMessage, isC
 
 function serializeProfileFields(_uid: string, profile: UserProfile) {
   const cleanPin = (profile.secretPin || '1234').replace(/[^0-9]/g, '').padEnd(4, '0').slice(0, 4);
+  const validWorkspace = profile.workspace === 'Arbeit' ? 'Arbeit' : 'Privat';
+  const validAiTone =
+    profile.aiTone === 'sachlich' || profile.aiTone === 'kreativ' ? profile.aiTone : 'locker';
+  const validParentStatus =
+    profile.parentVerificationStatus === 'pending' ||
+    profile.parentVerificationStatus === 'in_review' ||
+    profile.parentVerificationStatus === 'approved' ||
+    profile.parentVerificationStatus === 'rejected'
+      ? profile.parentVerificationStatus
+      : 'not_required';
+
+  const isUnder16 = profile.ageGroup === 'under_16';
+  const safeVerifiedAt =
+    typeof profile.verifiedAt === 'number' && Number.isFinite(profile.verifiedAt)
+      ? profile.verifiedAt
+      : 0;
+
   return {
     ownerId: _uid,
     name: (profile.name || '').slice(0, 80),
@@ -215,24 +250,24 @@ function serializeProfileFields(_uid: string, profile: UserProfile) {
     avatarInitials: (profile.avatarInitials || '').slice(0, 4),
     avatarColor: (profile.avatarColor || '#4F5BD5').slice(0, 20),
     avatarEmoji: (profile.avatarEmoji || '').slice(0, 16),
-    workspace: profile.workspace || 'Privat',
+    workspace: validWorkspace,
     ghostMode: Boolean(profile.ghostMode),
     secretPin: cleanPin,
     onboarded: Boolean(profile.onboarded),
-    aiTone: profile.aiTone || 'locker',
-    gamingMode: Boolean(profile.gamingMode),
+    aiTone: validAiTone,
+    gamingMode: isUnder16 ? false : Boolean(profile.gamingMode),
     gamingModeOnboardingDone: Boolean(profile.gamingModeOnboardingDone),
     ageConfirmed16: Boolean(profile.ageConfirmed16),
     birthDate: (profile.birthDate || '').slice(0, 10),
-    ageGroup: profile.ageGroup === 'under_16' ? 'under_16' : 'adult_16_plus',
+    ageGroup: isUnder16 ? 'under_16' : 'adult_16_plus',
     parentEmail: (profile.parentEmail || '').trim().toLowerCase().slice(0, 120),
-    parentVerificationStatus: profile.parentVerificationStatus || 'not_required',
+    parentVerificationStatus: validParentStatus,
     accountStatus:
       profile.accountStatus === 'locked_pending_parent' ? 'locked_pending_parent' : 'active',
     parentVerificationId: (profile.parentVerificationId || '').slice(0, 128),
     parentRejectionReason: (profile.parentRejectionReason || '').slice(0, 300),
-    verifiedAt: typeof profile.verifiedAt === 'number' ? profile.verifiedAt : 0,
-    minorSafetyMode: Boolean(profile.minorSafetyMode),
+    verifiedAt: safeVerifiedAt,
+    minorSafetyMode: isUnder16 ? true : Boolean(profile.minorSafetyMode),
     updatedAt: serverTimestamp(),
   };
 }
@@ -384,6 +419,35 @@ export async function loadUserStoreFromFirestore(uid: string): Promise<StarYakSt
   }
 }
 
+const ALLOWED_PROFILE_DOC_KEYS = new Set([
+  'ownerId',
+  'name',
+  'username',
+  'contact',
+  'avatarInitials',
+  'avatarColor',
+  'avatarEmoji',
+  'workspace',
+  'ghostMode',
+  'secretPin',
+  'onboarded',
+  'aiTone',
+  'gamingMode',
+  'gamingModeOnboardingDone',
+  'ageConfirmed16',
+  'birthDate',
+  'ageGroup',
+  'parentEmail',
+  'parentVerificationStatus',
+  'accountStatus',
+  'parentVerificationId',
+  'parentRejectionReason',
+  'verifiedAt',
+  'minorSafetyMode',
+  'createdAt',
+  'updatedAt',
+]);
+
 export async function saveProfileToFirestore(uid: string, profile: UserProfile): Promise<void> {
   const path = `users/${uid}`;
   const ref = doc(db, 'users', uid);
@@ -394,10 +458,39 @@ export async function saveProfileToFirestore(uid: string, profile: UserProfile):
 
     if (!existing.exists()) {
       await setDoc(ref, { ...data, createdAt: serverTimestamp() });
-    } else {
-      const updateFields: Record<string, unknown> = { ...data };
-      delete updateFields.ownerId;
+      return;
+    }
+
+    const existingData = (existing.data() || {}) as Record<string, unknown>;
+    const hasDeprecatedKeys = Object.keys(existingData).some(
+      (k) => k !== 'diditSessionId' && !ALLOWED_PROFILE_DOC_KEYS.has(k)
+    );
+    const missingRequiredImmutable = !existingData.ownerId || !existingData.createdAt;
+    const canSafelyRecreate =
+      data.ageGroup !== 'under_16' || data.parentVerificationStatus === 'pending';
+
+    if ((hasDeprecatedKeys || missingRequiredImmutable) && canSafelyRecreate) {
+      await deleteDoc(ref);
+      await setDoc(ref, { ...data, createdAt: serverTimestamp() });
+      return;
+    }
+
+    const updateFields: Record<string, unknown> = { ...data };
+    delete updateFields.ownerId;
+    if ('diditSessionId' in existingData) {
+      updateFields.diditSessionId = deleteField();
+    }
+
+    try {
       await updateDoc(ref, updateFields);
+    } catch (updateErr) {
+      const code = String((updateErr as { code?: string })?.code || '');
+      if (code === 'permission-denied' && canSafelyRecreate) {
+        await deleteDoc(ref);
+        await setDoc(ref, { ...data, createdAt: serverTimestamp() });
+      } else {
+        throw updateErr;
+      }
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -478,9 +571,17 @@ export async function updateMessageInFirestore(
       updatedAt: serverTimestamp(),
     };
     if (msg.deletedForAll !== undefined) patch.deletedForAll = Boolean(msg.deletedForAll);
-    if (msg.translatedText !== undefined) patch.translatedText = msg.translatedText.slice(0, 4000);
+    patch.translatedText =
+      msg.translatedText !== undefined ? msg.translatedText.slice(0, 4000) : deleteField();
     if (msg.reminderText !== undefined) patch.reminderText = msg.reminderText.slice(0, 120);
     if (msg.reactions !== undefined) patch.reactions = msg.reactions;
+    if (msg.voice !== undefined) {
+      patch.voice = {
+        durationSec: msg.voice.durationSec,
+        transcript: (msg.voice.transcript || '').slice(0, 2000),
+        waveform: (msg.voice.waveform || []).slice(0, 64),
+      };
+    }
     if (msg.media !== undefined) patch.media = serializeMediaForFirestore(msg.media);
     if (msg.poll !== undefined) patch.poll = msg.poll;
     if (msg.event !== undefined) patch.event = msg.event;

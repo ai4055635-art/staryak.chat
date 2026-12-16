@@ -42,9 +42,11 @@ import {
 } from '../utils/staryakUtils';
 import {
   fetchMyFreshdeskProfile,
+  isFunctionsUnavailableError,
   saveMyFreshdeskProfile,
   sendSupportMessageToFreshdesk,
 } from '../services/freshdeskFunctions';
+import { isValidUsernameFormat } from '../services/firestoreSync';
 import {
   buildMailtoHref,
   queueFirebaseTriggerEmail,
@@ -842,9 +844,9 @@ interface SettingsModalProps {
   cloudUser?: { uid: string; email?: string | null; displayName?: string | null } | null;
   onSignOut?: () => Promise<void>;
   onClose: () => void;
-  onUpdateProfile: (updates: Partial<UserProfile>) => void;
+  onUpdateProfile: (updates: Partial<UserProfile>) => Promise<void> | void;
   onRestoreStore: (restored: StarYakStore) => void;
-  onResetData: () => void;
+  onResetData: () => Promise<void> | void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -867,6 +869,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [address, setAddress] = useState('');
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileSaving, setProfileSaving] = useState(false);
+  const [freshdeskAvailable, setFreshdeskAvailable] = useState(true);
   const [backupPass, setBackupPass] = useState('');
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [emailVerified, setEmailVerified] = useState<boolean>(false);
@@ -874,11 +877,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [sendingFirebaseMail, setSendingFirebaseMail] = useState(false);
   const importRef = useRef<HTMLInputElement | null>(null);
 
-  const loadLiveFreshdeskProfile = async () => {
+  const loadLiveFreshdeskProfile = async (explicit = false) => {
     if (!cloudUser) return;
     setProfileLoading(true);
     try {
       const live = await fetchMyFreshdeskProfile();
+      setFreshdeskAvailable(true);
       if (live.name) setName(live.name);
       if (live.email) setEmail(live.email);
       setPhone(live.phone || '');
@@ -887,10 +891,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setJobTitle(live.jobTitle || '');
       setAddress(live.address || '');
     } catch (err) {
-      setStatusMsg({
-        ok: false,
-        text: err instanceof Error ? err.message : 'Profil konnte nicht über getMyProfile geladen werden.',
-      });
+      if (isFunctionsUnavailableError(err)) {
+        setFreshdeskAvailable(false);
+        if (explicit) {
+          setStatusMsg({
+            ok: true,
+            text: 'Live-Support-Sync ist noch nicht aktiv. Deine App-Stammdaten werden direkt in Firebase gespeichert.',
+          });
+        }
+      } else {
+        setStatusMsg({
+          ok: false,
+          text: err instanceof Error ? err.message : 'Stammdaten konnten nicht geladen werden.',
+        });
+      }
     } finally {
       setProfileLoading(false);
     }
@@ -973,29 +987,62 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const cleanHandle = username.trim().replace(/^@+/, '').toLowerCase();
     const trimmedEmail = email.trim().toLowerCase() || store.profile.contact;
 
+    if (cleanedPin.length !== 4) {
+      setStatusMsg({ ok: false, text: 'Die Geheim-PIN muss aus genau 4 Ziffern bestehen.' });
+      return;
+    }
+    if (cleanHandle && !isValidUsernameFormat(cleanHandle)) {
+      setStatusMsg({
+        ok: false,
+        text: 'Dein @benutzername muss 3–32 Zeichen lang sein (a-z, 0-9, _ oder .).',
+      });
+      return;
+    }
+    if (
+      store.profile.ageGroup === 'under_16' &&
+      store.profile.parentEmail &&
+      trimmedEmail === store.profile.parentEmail.trim().toLowerCase()
+    ) {
+      setStatusMsg({
+        ok: false,
+        text: 'Deine E-Mail-Adresse darf nicht mit der Eltern-E-Mail identisch sein.',
+      });
+      return;
+    }
+
     setProfileSaving(true);
     setStatusMsg(null);
+    let syncedToFreshdesk = false;
     try {
-      if (cloudUser) {
-        const updated = await saveMyFreshdeskProfile({
-          name: trimmedName,
-          email: trimmedEmail,
-          phone: phone.trim(),
-          mobile: mobile.trim(),
-          company: company.trim(),
-          jobTitle: jobTitle.trim(),
-          address: address.trim(),
-        });
-        setName(updated.name || trimmedName);
-        setEmail(updated.email || trimmedEmail);
-        setPhone(updated.phone || '');
-        setMobile(updated.mobile || '');
-        setCompany(updated.company || '');
-        setJobTitle(updated.jobTitle || '');
-        setAddress(updated.address || '');
+      if (cloudUser && freshdeskAvailable) {
+        try {
+          const updated = await saveMyFreshdeskProfile({
+            name: trimmedName,
+            email: trimmedEmail,
+            phone: phone.trim(),
+            mobile: mobile.trim(),
+            company: company.trim(),
+            jobTitle: jobTitle.trim(),
+            address: address.trim(),
+          });
+          syncedToFreshdesk = true;
+          setName(updated.name || trimmedName);
+          setEmail(updated.email || trimmedEmail);
+          setPhone(updated.phone || '');
+          setMobile(updated.mobile || '');
+          setCompany(updated.company || '');
+          setJobTitle(updated.jobTitle || '');
+          setAddress(updated.address || '');
+        } catch (fdErr) {
+          if (isFunctionsUnavailableError(fdErr)) {
+            setFreshdeskAvailable(false);
+          } else {
+            throw fdErr;
+          }
+        }
       }
 
-      onUpdateProfile({
+      await onUpdateProfile({
         name: trimmedName,
         username: cleanHandle || store.profile.username,
         contact: trimmedEmail,
@@ -1005,13 +1052,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           .join('')
           .toUpperCase()
           .slice(0, 2),
-        secretPin: cleanedPin.length === 4 ? cleanedPin : store.profile.secretPin,
+        secretPin: cleanedPin,
       });
 
       setStatusMsg({
         ok: true,
-        text: cloudUser
-          ? 'Stammdaten direkt über updateMyProfile aktualisiert.'
+        text: syncedToFreshdesk
+          ? 'Profil & Support-Stammdaten gespeichert.'
+          : cloudUser
+          ? 'Profil in der Cloud gespeichert.'
           : 'Einstellungen lokal gespeichert.',
       });
     } catch (err) {
@@ -1083,7 +1132,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 disabled={profileLoading}
-                onClick={() => void loadLiveFreshdeskProfile()}
+                onClick={() => void loadLiveFreshdeskProfile(true)}
                 className="inline-flex items-center gap-1 text-[#8B9BFF] hover:underline cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw className={`w-3 h-3 ${profileLoading ? 'animate-spin' : ''}`} />
@@ -1429,8 +1478,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={() => {
-              onResetData();
-              setStatusMsg({ ok: true, text: 'Lokale Daten zurückgesetzt.' });
+              void onResetData();
             }}
             className="text-xs text-rose-400 hover:underline cursor-pointer"
           >

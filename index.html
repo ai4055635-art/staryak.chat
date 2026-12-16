@@ -11,18 +11,29 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#0B0E17" />
     <link rel="icon" type="image/png" href="/favicon.png" />
-    <script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
     <script>
-      window.OneSignalDeferred = window.OneSignalDeferred || [];
-      OneSignalDeferred.push(async function(OneSignal) {
-        try {
-          await OneSignal.init({
-            appId: "05a93e62-8c7f-4034-876c-518e1015a4b7",
-          });
-        } catch (err) {
-          console.warn("OneSignal init skipped:", err);
+      (function () {
+        var host = window.location.hostname;
+        var isProdHost = host === 'staryak.chat' || host === 'www.staryak.chat';
+        var isTopWindow = window.self === window.top;
+        if (!isProdHost || !isTopWindow || !('serviceWorker' in navigator)) {
+          return;
         }
-      });
+        window.OneSignalDeferred = window.OneSignalDeferred || [];
+        window.OneSignalDeferred.push(async function (OneSignal) {
+          try {
+            await OneSignal.init({
+              appId: '05a93e62-8c7f-4034-876c-518e1015a4b7',
+            });
+          } catch {
+            // Ignore push permission dismissal
+          }
+        });
+        var s = document.createElement('script');
+        s.src = 'https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js';
+        s.defer = true;
+        document.head.appendChild(s);
+      })();
     </script>
   </head>
   <body class="bg-[#0B0E17] text-slate-100 antialiased selection:bg-[#6366F1]/40 selection:text-white">

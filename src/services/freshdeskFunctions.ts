@@ -24,23 +24,43 @@ export interface SendChatMessageResponse {
   timestamp: number;
 }
 
+export function isFunctionsUnavailableError(err: unknown): boolean {
+  const code = String((err as { code?: string })?.code || '').toLowerCase();
+  if (
+    code === 'functions/not-found' ||
+    code === 'functions/unimplemented' ||
+    code === 'functions/unavailable' ||
+    code === 'functions/internal'
+  ) {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message.toLowerCase() : '';
+  return (
+    msg.includes('nicht deployed') ||
+    msg.includes('nicht aktiv') ||
+    msg.includes('not-found') ||
+    msg.includes('not found')
+  );
+}
+
 function mapFunctionsError(err: unknown, fallback: string): Error {
   const code = (err as { code?: string })?.code || '';
+  let mapped: Error;
   if (code === 'functions/unauthenticated') {
-    return new Error('Bitte melde dich zuerst mit deinem Firebase-Konto an.');
+    mapped = new Error('Bitte melde dich zuerst mit deinem Konto an.');
+  } else if (code === 'functions/not-found' || code === 'functions/unimplemented') {
+    mapped = new Error('Der Live-Support-Dienst ist aktuell nicht aktiv.');
+  } else if (code === 'functions/unavailable' || code === 'functions/internal') {
+    mapped = new Error('Der Support-Server ist vorübergehend nicht erreichbar.');
+  } else if (err instanceof Error && err.message) {
+    mapped = new Error(err.message);
+  } else {
+    mapped = new Error(fallback);
   }
-  if (code === 'functions/not-found') {
-    return new Error(
-      'Die Firebase Cloud Function wurde noch nicht im Projekt deployed (firebase-backend/index.ts).'
-    );
+  if (code) {
+    (mapped as Error & { code?: string }).code = code;
   }
-  if (code === 'functions/unavailable') {
-    return new Error('Der Support-Server (Firebase Functions) ist vorübergehend nicht erreichbar.');
-  }
-  if (err instanceof Error && err.message) {
-    return new Error(err.message);
-  }
-  return new Error(fallback);
+  return mapped;
 }
 
 export async function fetchMyFreshdeskProfile(): Promise<FreshdeskProfile> {

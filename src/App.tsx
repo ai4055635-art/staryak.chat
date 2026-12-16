@@ -49,6 +49,7 @@ import {
 import {
   SUPPORT_CHAT_ID,
   fetchFreshdeskChatHistory,
+  isFunctionsUnavailableError,
   sendSupportMessageToFreshdesk,
   subscribeToSupportLatestReply,
 } from './services/freshdeskFunctions';
@@ -118,6 +119,7 @@ export default function App() {
   } | null>(null);
 
   const [toast, setToast] = useState<string | null>(null);
+  const [showLandingPreview, setShowLandingPreview] = useState(false);
   const [parentOtpToken, setParentOtpToken] = useState<string | null>(null);
   const [pendingInvite, setPendingInvite] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -170,6 +172,32 @@ export default function App() {
     }, 3200);
   };
 
+  // Persist active OTP token in sessionStorage per uid across page reloads
+  useEffect(() => {
+    if (!firebaseUser) {
+      setParentOtpToken(null);
+      return;
+    }
+    try {
+      const saved = sessionStorage.getItem(`staryak_parent_otp_${firebaseUser.uid}`);
+      if (saved) setParentOtpToken(saved);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [firebaseUser?.uid]);
+
+  const updateParentOtpToken = (token: string | null) => {
+    setParentOtpToken(token);
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
+    try {
+      if (token) sessionStorage.setItem(`staryak_parent_otp_${uid}`, token);
+      else sessionStorage.removeItem(`staryak_parent_otp_${uid}`);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
   // Subscribe to Firebase Auth & hydrate from Cloud Firestore
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -187,9 +215,10 @@ export default function App() {
 
       try {
         const cloudStore = await loadUserStoreFromFirestore(user.uid);
-        if (cloudStore && (cloudStore.profile.onboarded || cloudStore.chats.length > 0)) {
+        if (cloudStore) {
           setStore({
             ...cloudStore,
+            profile: { ...cloudStore.profile, onboarded: true },
             chats: ensureSupportThread(cloudStore.chats),
           });
         } else {
@@ -210,6 +239,31 @@ export default function App() {
               ...prev,
               chats: ensureSupportThread(prev.chats),
             }));
+          } else {
+            const fallbackName =
+              user.displayName?.trim() ||
+              (user.email ? user.email.split('@')[0] : '') ||
+              'StarYak Nutzer';
+            const initials =
+              fallbackName
+                .split(' ')
+                .map((w) => w[0])
+                .join('')
+                .toUpperCase()
+                .slice(0, 2) || 'SY';
+            const starterProfile: UserProfile = {
+              ...INITIAL_STORE.profile,
+              name: fallbackName,
+              contact: user.email || '',
+              avatarInitials: initials,
+              onboarded: true,
+            };
+            await saveProfileToFirestore(user.uid, starterProfile);
+            setStore({
+              profile: starterProfile,
+              chats: ensureSupportThread([]),
+              yakiMessages: [],
+            });
           }
         }
       } catch (err) {
@@ -318,11 +372,22 @@ export default function App() {
         });
       } catch (err) {
         if (!cancelled) {
-          notify(
-            err instanceof Error
-              ? err.message
-              : 'Support-Verlauf konnte nicht geladen werden.'
-          );
+          if (isFunctionsUnavailableError(err)) {
+            setStore((prev) => ({
+              ...prev,
+              chats: ensureSupportThread(prev.chats).map((c) =>
+                c.id === SUPPORT_CHAT_ID
+                  ? { ...c, statusText: 'Support per E-Mail (support@sseasum.eu)' }
+                  : c
+              ),
+            }));
+          } else {
+            notify(
+              err instanceof Error
+                ? err.message
+                : 'Support-Verlauf konnte nicht geladen werden.'
+            );
+          }
         }
       }
     };
@@ -431,8 +496,10 @@ export default function App() {
   }> => {
     setAuthLoading(true);
     skipNextAuthHydrateRef.current = true;
+    let createdUser: User | null = null;
     try {
       const cred = await createUserWithEmailAndPassword(auth, payload.email, payload.password);
+      createdUser = cred.user;
       await updateFirebaseProfile(cred.user, { displayName: payload.name }).catch(() => {});
 
       const initials = payload.name
@@ -468,6 +535,7 @@ export default function App() {
 
       await saveProfileToFirestore(cred.user.uid, newProfile);
       await claimUsernameInFirestore(cred.user.uid, payload.username, payload.email);
+      createdUser = null;
 
       let verificationSent = false;
       try {
@@ -491,7 +559,7 @@ export default function App() {
           parentInviteSent = Boolean(inviteRes.sent);
           parentInviteError = inviteRes.error;
           if (inviteRes.otpToken) {
-            setParentOtpToken(inviteRes.otpToken);
+            updateParentOtpToken(inviteRes.otpToken);
           }
         } catch (inviteErr) {
           parentInviteError =
@@ -515,6 +583,9 @@ export default function App() {
       };
     } catch (err) {
       skipNextAuthHydrateRef.current = false;
+      if (createdUser) {
+        await createdUser.delete().catch(() => {});
+      }
       return { error: mapFirebaseAuthError(err), verificationSent: false };
     } finally {
       setAuthLoading(false);
@@ -523,14 +594,26 @@ export default function App() {
 
   const handleCompleteOnboarding = (verified = false) => {
     setAwaitingEmailVerification(false);
+    setShowLandingPreview(false);
     setStore((prev) => ({
       ...prev,
       profile: { ...prev.profile, onboarded: true },
     }));
+    const p = storeRef.current.profile;
+    const isUnder16Pending =
+      p.ageGroup === 'under_16' && p.parentVerificationStatus !== 'approved';
+    if (isUnder16Pending) {
+      notify(
+        verified
+          ? 'E-Mail bestätigt! Bitte schließe jetzt die Eltern-Bestätigung per 6-stelligem Code ab.'
+          : 'Bitte schließe jetzt die Eltern-Bestätigung per 6-stelligem Code ab.'
+      );
+      return;
+    }
     notify(
       verified
-        ? `E-Mail bestätigt! Willkommen bei StarYak, @${storeRef.current.profile.username}!`
-        : `Willkommen bei StarYak, @${storeRef.current.profile.username}!`
+        ? `E-Mail bestätigt! Willkommen bei StarYak, @${p.username}!`
+        : `Willkommen bei StarYak, @${p.username}!`
     );
   };
 
@@ -544,9 +627,11 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    updateParentOtpToken(null);
     await signOut(auth);
     clearStore();
     setAwaitingEmailVerification(false);
+    setShowLandingPreview(false);
     setStore(INITIAL_STORE);
     setActiveChatId(null);
     setYakiOpen(false);
@@ -640,10 +725,11 @@ export default function App() {
     [store.chats, activeCall]
   );
 
-  const updateProfile = (updates: Partial<UserProfile>) => {
-    const oldUsername = storeRef.current.profile.username;
+  const updateProfile = async (updates: Partial<UserProfile>): Promise<void> => {
+    const previousProfile = storeRef.current.profile;
+    const oldUsername = previousProfile.username;
     const nextProfile: UserProfile = {
-      ...storeRef.current.profile,
+      ...previousProfile,
       ...updates,
     };
     setStore((prev) => ({
@@ -651,7 +737,7 @@ export default function App() {
       profile: { ...prev.profile, ...updates },
     }));
     if (authReady && firebaseUser) {
-      const runSync = async () => {
+      try {
         if (
           updates.username &&
           normalizeUsername(updates.username) !== normalizeUsername(oldUsername)
@@ -664,10 +750,15 @@ export default function App() {
           );
         }
         await saveProfileToFirestore(firebaseUser.uid, nextProfile);
-      };
-      runSync().catch((err) => {
-        notify(err instanceof Error ? err.message : 'Profil-Speicherung fehlgeschlagen.');
-      });
+      } catch (err) {
+        setStore((prev) => ({
+          ...prev,
+          profile: previousProfile,
+        }));
+        const msg = err instanceof Error ? err.message : 'Profil-Speicherung fehlgeschlagen.';
+        notify(msg);
+        throw err instanceof Error ? err : new Error(msg);
+      }
     }
   };
 
@@ -838,7 +929,7 @@ export default function App() {
     notify(`„${params.name}“ erstellt.`);
   };
 
-  if (!store.profile.onboarded || awaitingEmailVerification) {
+  if (!store.profile.onboarded || awaitingEmailVerification || showLandingPreview) {
     return (
       <LandingOnboarding
         profile={store.profile}
@@ -848,6 +939,11 @@ export default function App() {
         onPasswordRegister={handlePasswordRegister}
         onCompleteRegistration={handleCompleteOnboarding}
         onPasswordReset={handlePasswordReset}
+        onReturnToChat={
+          store.profile.onboarded && !awaitingEmailVerification
+            ? () => setShowLandingPreview(false)
+            : undefined
+        }
       />
     );
   }
@@ -865,9 +961,9 @@ export default function App() {
         getIdToken={() =>
           auth.currentUser ? auth.currentUser.getIdToken() : Promise.resolve(null)
         }
-        onOtpTokenIssued={(token) => setParentOtpToken(token)}
+        onOtpTokenIssued={(token) => updateParentOtpToken(token)}
         onParentOtpApproved={({ parentVerificationId, verifiedAt }) => {
-          updateProfile({
+          void updateProfile({
             parentVerificationStatus: 'approved',
             accountStatus: 'active',
             minorSafetyMode: true,
@@ -875,8 +971,8 @@ export default function App() {
             gamingModeOnboardingDone: true,
             parentVerificationId,
             verifiedAt,
-          });
-          setParentOtpToken(null);
+          }).catch(() => {});
+          updateParentOtpToken(null);
           notify('Eltern-Bestätigung erfolgreich! Dein Chat-Zugang ist jetzt freigeschaltet.');
         }}
         onSignOut={handleSignOut}
@@ -911,14 +1007,14 @@ export default function App() {
           onOpenSecretVault={() => setShowVault(true)}
           onOpenSupportSecurity={() => setShowSupportSecurity(true)}
           onOpenLegal={(tab) => setLegalTab(tab)}
-          onBackToLanding={() => updateProfile({ onboarded: false })}
+          onBackToLanding={() => setShowLandingPreview(true)}
           onToggleWorkspace={(mode: WorkspaceMode) => {
-            updateProfile({ workspace: mode });
+            void updateProfile({ workspace: mode }).catch(() => {});
             notify(`Profil gewechselt zu: ${mode}`);
           }}
           onToggleGhostMode={() => {
             const next = !store.profile.ghostMode;
-            updateProfile({ ghostMode: next });
+            void updateProfile({ ghostMode: next }).catch(() => {});
             notify(
               next
                 ? 'Ghost-Modus aktiviert: Lesebestätigung & Status pausiert.'
@@ -999,7 +1095,7 @@ export default function App() {
             onUpdateChat={updateChat}
             onToggleGhostMode={() => {
               const next = !store.profile.ghostMode;
-              updateProfile({ ghostMode: next });
+              void updateProfile({ ghostMode: next }).catch(() => {});
               notify(
                 next ? 'Ghost-Modus aktiviert.' : 'Ghost-Modus deaktiviert.'
               );
@@ -1139,8 +1235,8 @@ export default function App() {
           }
           onSignOut={handleSignOut}
           onClose={() => setShowSettings(false)}
-          onUpdateProfile={(updates) => {
-            updateProfile(updates);
+          onUpdateProfile={async (updates) => {
+            await updateProfile(updates);
             notify('Einstellungen aktualisiert.');
           }}
           onRestoreStore={async (restored) => {
@@ -1165,15 +1261,20 @@ export default function App() {
               }
             }
           }}
-          onResetData={() => {
+          onResetData={async () => {
+            updateParentOtpToken(null);
             clearStore();
             if (authReady && firebaseUser) {
-              clearAllUserDataInFirestore(firebaseUser.uid).catch(() => {});
+              await clearAllUserDataInFirestore(firebaseUser.uid).catch(() => {});
+              await signOut(auth).catch(() => {});
             }
+            setAwaitingEmailVerification(false);
+            setShowLandingPreview(false);
             setStore(INITIAL_STORE);
             setActiveChatId(null);
             setYakiOpen(false);
             setShowSettings(false);
+            notify('Alle App-Daten wurden zurückgesetzt.');
           }}
         />
       )}
@@ -1218,10 +1319,10 @@ export default function App() {
         !store.profile.gamingModeOnboardingDone && (
           <GamingOnboardingModal
             onConfirm={(enableGamingMode) => {
-              updateProfile({
+              void updateProfile({
                 gamingMode: enableGamingMode,
                 gamingModeOnboardingDone: true,
-              });
+              }).catch(() => {});
               notify(
                 enableGamingMode
                   ? 'Privat + Gaming-Modus aktiviert.'
@@ -1229,7 +1330,7 @@ export default function App() {
               );
             }}
             onDecideLater={() => {
-              updateProfile({ gamingModeOnboardingDone: true });
+              void updateProfile({ gamingModeOnboardingDone: true }).catch(() => {});
               notify('Du kannst den Gaming-Modus jederzeit in den Einstellungen aktivieren.');
             }}
           />
@@ -1243,7 +1344,7 @@ export default function App() {
           ghostMode={store.profile.ghostMode}
           onToggleGhostMode={() => {
             const next = !store.profile.ghostMode;
-            updateProfile({ ghostMode: next });
+            void updateProfile({ ghostMode: next }).catch(() => {});
             notify(
               next
                 ? 'Ghost-Modus aktiviert: Lesebestätigung & Status pausiert.'

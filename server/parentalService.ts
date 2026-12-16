@@ -37,7 +37,16 @@ const EPHEMERAL_SIGNING_KEY = crypto.randomBytes(32);
 
 const latestChallengeByUid = new Map<string, string>();
 const failedAttemptsByNonce = new Map<string, number>();
-const consumedNonces = new Set<string>();
+const consumedNonces = new Map<string, number>();
+
+function pruneOtpState(now = Date.now()) {
+  for (const [nonce, exp] of consumedNonces.entries()) {
+    if (exp <= now) {
+      consumedNonces.delete(nonce);
+      failedAttemptsByNonce.delete(nonce);
+    }
+  }
+}
 
 let firebaseAuthOnlyApp: ReturnType<typeof initializeApp> | null = null;
 
@@ -91,7 +100,17 @@ async function verifyBearerFirebaseToken(
 function getSigningSecret(): string | Buffer {
   const configured =
     process.env.PARENT_OTP_SECRET?.trim() || process.env.PARENT_TOKEN_SECRET?.trim();
-  return configured && configured.length >= 16 ? configured : EPHEMERAL_SIGNING_KEY;
+  if (configured && configured.length >= 16) {
+    return configured;
+  }
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  if (resendKey) {
+    return crypto
+      .createHmac('sha256', resendKey)
+      .update(`staryak-parent-otp:${getFirebaseProjectId()}`)
+      .digest();
+  }
+  return EPHEMERAL_SIGNING_KEY;
 }
 
 function computeOtpDigest(params: {
@@ -451,6 +470,8 @@ export async function handleVerifyParentalOtp(
     return;
   }
 
+  pruneOtpState();
+
   const rawToken =
     (typeof body.otpToken === 'string' && body.otpToken.trim()) ||
     latestChallengeByUid.get(caller.uid) ||
@@ -507,7 +528,7 @@ export async function handleVerifyParentalOtp(
     const attempts = (failedAttemptsByNonce.get(challenge.nonce) || 0) + 1;
     failedAttemptsByNonce.set(challenge.nonce, attempts);
     if (attempts >= MAX_OTP_ATTEMPTS) {
-      consumedNonces.add(challenge.nonce);
+      consumedNonces.set(challenge.nonce, challenge.exp);
       res.status(429).json({
         verified: false,
         error: 'Zu viele Fehlversuche. Bitte fordere einen neuen 6-stelligen Code an.',
@@ -521,7 +542,7 @@ export async function handleVerifyParentalOtp(
     return;
   }
 
-  consumedNonces.add(challenge.nonce);
+  consumedNonces.set(challenge.nonce, challenge.exp);
   failedAttemptsByNonce.delete(challenge.nonce);
   latestChallengeByUid.delete(caller.uid);
 

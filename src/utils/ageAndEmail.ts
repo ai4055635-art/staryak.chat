@@ -88,9 +88,27 @@ export function isValidBirthDateFormat(birthDateISO: string): boolean {
   );
 }
 
+export function getBerlinTodayISO(date: Date = new Date()): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Berlin',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date);
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const d = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // Fallback to UTC ISO date
+  }
+  return date.toISOString().slice(0, 10);
+}
+
 export function calculateExactAge(
   birthDateISO: string,
-  referenceDate: Date = new Date()
+  referenceDate?: Date
 ): number | null {
   if (!isValidBirthDateFormat(birthDateISO)) return null;
   const [yStr, mStr, dStr] = birthDateISO.split('-');
@@ -98,9 +116,20 @@ export function calculateExactAge(
   const birthMonth = Number(mStr);
   const birthDay = Number(dStr);
 
-  const refYear = referenceDate.getUTCFullYear();
-  const refMonth = referenceDate.getUTCMonth() + 1;
-  const refDay = referenceDate.getUTCDate();
+  let refYear: number;
+  let refMonth: number;
+  let refDay: number;
+
+  if (referenceDate) {
+    refYear = referenceDate.getUTCFullYear();
+    refMonth = referenceDate.getUTCMonth() + 1;
+    refDay = referenceDate.getUTCDate();
+  } else {
+    const [ry, rm, rd] = getBerlinTodayISO().split('-');
+    refYear = Number(ry);
+    refMonth = Number(rm);
+    refDay = Number(rd);
+  }
 
   let age = refYear - birthYear;
   if (refMonth < birthMonth || (refMonth === birthMonth && refDay < birthDay)) {

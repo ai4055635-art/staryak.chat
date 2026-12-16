@@ -209,8 +209,44 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const audioChunksRef = useRef<Blob[]>([]);
   const micStreamRef = useRef<MediaStream | null>(null);
   const recordLevelsRef = useRef<number[]>([]);
+  const sampleTimerRef = useRef<number | null>(null);
+  const recordingAudioCtxRef = useRef<AudioContext | null>(null);
 
   const accent = ACCENT_MAP[chat.accentColor || 'indigo'];
+
+  const stopActiveRecordingCleanup = () => {
+    if (sampleTimerRef.current !== null) {
+      window.clearInterval(sampleTimerRef.current);
+      sampleTimerRef.current = null;
+    }
+    if (recordingAudioCtxRef.current) {
+      recordingAudioCtxRef.current.close().catch(() => {});
+      recordingAudioCtxRef.current = null;
+    }
+    if (mediaRecorderRef.current) {
+      mediaRecorderRef.current.onstop = null;
+      if (mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Ignore recorder stop errors during cleanup
+        }
+      }
+      mediaRecorderRef.current = null;
+    }
+    micStreamRef.current?.getTracks().forEach((t) => t.stop());
+    micStreamRef.current = null;
+  };
+
+  useEffect(() => {
+    return () => {
+      stopActiveRecordingCleanup();
+      if (audioPlayerRef.current) {
+        audioPlayerRef.current.pause();
+        audioPlayerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -218,17 +254,29 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   useEffect(() => {
     setStarNoteDraft(chat.starNote?.text || '');
+  }, [chat.id, chat.starNote?.text]);
+
+  useEffect(() => {
+    stopActiveRecordingCleanup();
+    setIsRecording(false);
+    setRecordSeconds(0);
     setSummaryText(null);
     setReplyTo(null);
     setShowPlusMenu(false);
+    setShowEmojiPicker(false);
     setShowColorPicker(false);
     setShowTimerPicker(false);
+    setActiveActionMsgId(null);
+    setWidgetModal(null);
+    setEmailModalMsg(null);
+    setViewingMedia(null);
+    setExpensePaidBy(chat.participants.length > 0 ? chat.participants[0] : 'Ich');
     if (audioPlayerRef.current) {
       audioPlayerRef.current.pause();
       audioPlayerRef.current = null;
     }
     setPlayingMsgId(null);
-  }, [chat.id, chat.starNote?.text]);
+  }, [chat.id]);
 
   // Real HTMLAudio playback synced with speed 1x / 1.5x / 2x
   useEffect(() => {
@@ -380,15 +428,22 @@ export const ChatView: React.FC<ChatViewProps> = ({
         // Sample real microphone amplitude levels for waveform
         try {
           const audioCtx = new AudioContext();
+          recordingAudioCtxRef.current = audioCtx;
           const source = audioCtx.createMediaStreamSource(stream);
           const analyser = audioCtx.createAnalyser();
           analyser.fftSize = 64;
           source.connect(analyser);
           const dataArray = new Uint8Array(analyser.frequencyBinCount);
-          const sampleTimer = window.setInterval(() => {
+          sampleTimerRef.current = window.setInterval(() => {
             if (recorder.state !== 'recording') {
-              clearInterval(sampleTimer);
+              if (sampleTimerRef.current !== null) {
+                clearInterval(sampleTimerRef.current);
+                sampleTimerRef.current = null;
+              }
               audioCtx.close().catch(() => {});
+              if (recordingAudioCtxRef.current === audioCtx) {
+                recordingAudioCtxRef.current = null;
+              }
               return;
             }
             analyser.getByteFrequencyData(dataArray);
@@ -413,15 +468,26 @@ export const ChatView: React.FC<ChatViewProps> = ({
       }
     } else {
       const recorder = mediaRecorderRef.current;
+      const targetChatId = chat.id;
       const dur = Math.max(1, recordSeconds);
       setIsRecording(false);
       setRecordSeconds(0);
+
+      if (sampleTimerRef.current !== null) {
+        clearInterval(sampleTimerRef.current);
+        sampleTimerRef.current = null;
+      }
+      if (recordingAudioCtxRef.current) {
+        recordingAudioCtxRef.current.close().catch(() => {});
+        recordingAudioCtxRef.current = null;
+      }
 
       if (!recorder) return;
 
       recorder.onstop = () => {
         micStreamRef.current?.getTracks().forEach((t) => t.stop());
         micStreamRef.current = null;
+        mediaRecorderRef.current = null;
 
         const mimeType = recorder.mimeType || 'audio/webm';
         const blob = new Blob(audioChunksRef.current, { type: mimeType });
@@ -441,6 +507,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           const initialMsg: ChatMessage = {
             ...buildBaseMessage('voice', `Sprachnachricht (${formatVoiceDuration(dur)})`),
             id: msgId,
+            chatId: targetChatId,
             voice: {
               durationSec: dur,
               transcript: 'Transkription wird erstellt…',
@@ -448,7 +515,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               audioUrl: dataUrl || undefined,
             },
           };
-          onSendMessage(chat.id, initialMsg);
+          onSendMessage(targetChatId, initialMsg);
 
           if (base64) {
             try {
@@ -458,7 +525,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 body: JSON.stringify({ audioBase64: base64, mimeType }),
               });
               const data = (await res.json()) as { transcript?: string; error?: string };
-              onUpdateMessage(chat.id, msgId, (m) => ({
+              onUpdateMessage(targetChatId, msgId, (m) => ({
                 ...m,
                 voice: m.voice
                   ? {
@@ -471,7 +538,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   : undefined,
               }));
             } catch {
-              onUpdateMessage(chat.id, msgId, (m) => ({
+              onUpdateMessage(targetChatId, msgId, (m) => ({
                 ...m,
                 voice: m.voice
                   ? { ...m.voice, transcript: 'Transkription fehlgeschlagen.' }
@@ -729,12 +796,38 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      onNotify('Bitte wähle eine Bilddatei (JPG, PNG oder WebP) aus.');
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setPhotoUrl(reader.result);
-      }
+      if (typeof reader.result !== 'string') return;
+      const rawDataUrl = reader.result;
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 1280;
+          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            setPhotoUrl(rawDataUrl);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          setPhotoUrl(canvas.toDataURL('image/jpeg', 0.82));
+        } catch {
+          setPhotoUrl(rawDataUrl);
+        }
+      };
+      img.onerror = () => setPhotoUrl(rawDataUrl);
+      img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
   };
@@ -1266,24 +1359,31 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     )}
 
                     {/* LOCATION */}
-                    {msg.type === 'location' && msg.location && (
+                    {msg.type === 'location' && msg.location && (() => {
+                      const coordParts = msg.location.coords.split(',').map((s) => s.trim());
+                      const latNum = Number(coordParts[0]);
+                      const lonNum = Number(coordParts[1]);
+                      const hasValidCoords =
+                        coordParts.length === 2 &&
+                        coordParts[0] !== '' &&
+                        coordParts[1] !== '' &&
+                        !isNaN(latNum) &&
+                        !isNaN(lonNum);
+                      const osmHref = hasValidCoords
+                        ? `https://www.openstreetmap.org/?mlat=${encodeURIComponent(
+                            coordParts[0]
+                          )}&mlon=${encodeURIComponent(
+                            coordParts[1]
+                          )}#map=16/${encodeURIComponent(
+                            coordParts[0]
+                          )}/${encodeURIComponent(coordParts[1])}`
+                        : `https://www.openstreetmap.org/search?query=${encodeURIComponent(
+                            msg.location.address || msg.location.label
+                          )}`;
+                      return (
                       <div className="w-64 space-y-2">
                         <a
-                          href={
-                            msg.location.coords.includes(',')
-                              ? `https://www.openstreetmap.org/?mlat=${encodeURIComponent(
-                                  msg.location.coords.split(',')[0].trim()
-                                )}&mlon=${encodeURIComponent(
-                                  msg.location.coords.split(',')[1].trim()
-                                )}#map=16/${encodeURIComponent(
-                                  msg.location.coords.split(',')[0].trim()
-                                )}/${encodeURIComponent(
-                                  msg.location.coords.split(',')[1].trim()
-                                )}`
-                              : `https://www.openstreetmap.org/search?query=${encodeURIComponent(
-                                  msg.location.address
-                                )}`
-                          }
+                          href={osmHref}
                           target="_blank"
                           rel="noreferrer"
                           className="h-24 rounded-xl bg-gradient-to-br from-slate-800 to-indigo-950 border border-white/10 flex flex-col items-center justify-center relative overflow-hidden hover:border-[#8B9BFF]/60 transition-colors"
@@ -1303,7 +1403,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           <p className="text-[11px] opacity-80">{msg.location.address}</p>
                         </div>
                       </div>
-                    )}
+                      );
+                    })()}
 
                     {/* POLL */}
                     {msg.type === 'poll' && msg.poll && (

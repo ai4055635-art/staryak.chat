@@ -592,7 +592,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
                           openContextAt(chat.id, rect.right, rect.bottom);
                         }}
                         aria-label={`Optionen für ${chat.name}`}
-                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-opacity cursor-pointer"
+                        className="opacity-70 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-opacity cursor-pointer"
                       >
                         <MoreVertical className="w-3.5 h-3.5" />
                       </button>
