@@ -32,6 +32,7 @@ import {
 import {
   buildDiscordAvatarUrl,
   buildDiscordGuildIconUrl,
+  connectDiscordDemo,
   createRealDiscordChannel,
   createRealDiscordInvite,
   createRealDiscordRole,
@@ -1012,14 +1013,31 @@ export const DiscordServerSettingsModal: React.FC<DiscordServerSettingsModalProp
                       </button>
                     </>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={onConnectDiscord}
-                      disabled={connectingDiscord}
-                      className="px-4 py-2.5 rounded-xl bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
-                    >
-                      {connectingDiscord ? 'Verbinde mit Discord…' : 'Mit Discord verbinden'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={onConnectDiscord}
+                        disabled={connectingDiscord}
+                        className="px-4 py-2.5 rounded-xl bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        {connectingDiscord ? 'Verbinde…' : 'Mit Discord verbinden'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await connectDiscordDemo();
+                            onNotify('Discord Test-Modus erfolgreich gestartet!');
+                            window.location.reload();
+                          } catch (err) {
+                            onNotify(err instanceof Error ? err.message : 'Fehler im Test-Modus.');
+                          }
+                        }}
+                        className="px-4 py-2.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 text-emerald-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <span>⚡ Test-Modus (Ohne Secrets)</span>
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>

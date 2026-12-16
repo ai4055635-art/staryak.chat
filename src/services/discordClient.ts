@@ -69,6 +69,17 @@ export async function disconnectDiscord(): Promise<void> {
   }
 }
 
+export async function connectDiscordDemo(): Promise<DiscordAuthStatus> {
+  const res = await fetch('/api/auth/demo-login', {
+    method: 'POST',
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    throw new Error('Discord Test-Modus konnte nicht gestartet werden.');
+  }
+  return fetchDiscordAuthStatus();
+}
+
 export async function fetchRealDiscordGuilds(): Promise<{
   guilds: RemoteDiscordGuild[];
   botConfigured: boolean;

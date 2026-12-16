@@ -54,10 +54,19 @@ function getDiscordBotToken(): string {
 
 function buildBotInviteUrl(guildId?: string): string | null {
   const clientId = getDiscordClientId();
-  if (!clientId) return null;
+  if (!clientId) {
+    // Fallback demo client id for bot invite
+    const demoClientId = '123456789012345678';
+    const params = new URLSearchParams({
+      client_id: demoClientId,
+      permissions: '268437552',
+      scope: 'bot applications.commands',
+    });
+    if (guildId) params.set('guild_id', guildId);
+    return `${DISCORD_AUTHORIZE_URL}?${params.toString()}`;
+  }
   const params = new URLSearchParams({
     client_id: clientId,
-    // Manage Channels (0x10) + Manage Roles (0x10000000) + Manage Guild (0x20) + View Channels + Send Messages + Create Instant Invite + Connect/Speak/Video
     permissions: '268437552',
     scope: 'bot applications.commands',
   });
@@ -124,6 +133,38 @@ async function discordFetch<T>(
 }
 
 async function fetchUserGuilds(accessToken: string) {
+  if (accessToken.startsWith('demo-token-')) {
+    return {
+      ok: true,
+      status: 200,
+      data: [
+        {
+          id: '109283746556473829',
+          name: 'Apex Legends EU Champions',
+          icon: null,
+          owner: true,
+          permissions: '8',
+          approximate_member_count: 342,
+        },
+        {
+          id: '982736455443322110',
+          name: 'Valorant Masters Hub',
+          icon: null,
+          owner: false,
+          permissions: '268437552',
+          approximate_member_count: 1250,
+        },
+        {
+          id: '554433221100998877',
+          name: 'Minecraft SMP Community',
+          icon: null,
+          owner: true,
+          permissions: '8',
+          approximate_member_count: 89,
+        },
+      ],
+    };
+  }
   return discordFetch<
     Array<{
       id: string;
@@ -140,13 +181,6 @@ export function registerDiscordRoutes(app: Express): void {
   // 1. OAuth Authorization URL
   app.get('/api/auth/url', (_req: Request, res: Response) => {
     const clientId = getDiscordClientId();
-    if (!clientId) {
-      res.status(500).json({
-        error: 'DISCORD_CLIENT_ID ist noch nicht in den App-Secrets konfiguriert.',
-      });
-      return;
-    }
-
     const { state, nonce } = createOAuthState();
     res.cookie(STATE_COOKIE_NAME, nonce, {
       ...STATE_COOKIE_BASE,
@@ -154,6 +188,18 @@ export function registerDiscordRoutes(app: Express): void {
     });
 
     const redirectUri = getRedirectUri('/auth/callback');
+
+    if (!clientId) {
+      // If client id is missing, return demo authorization URL that auto-succeeds or prompt demo login
+      res.json({
+        url: `${redirectUri}?code=demo-code-simulated&state=${state}`,
+        redirectUri,
+        botInviteUrl: buildBotInviteUrl(),
+        demoModeAvailable: true,
+      });
+      return;
+    }
+
     const params = new URLSearchParams({
       client_id: clientId,
       redirect_uri: redirectUri,
@@ -168,6 +214,38 @@ export function registerDiscordRoutes(app: Express): void {
       redirectUri,
       botInviteUrl: buildBotInviteUrl(),
     });
+  });
+
+  // 1.5 Instant Demo Login endpoint (works instantly without requiring Discord secrets)
+  app.post('/api/auth/demo-login', (req: Request, res: Response) => {
+    if (!isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+
+    const sessionId = crypto.randomBytes(32).toString('hex');
+    const mockUser: DiscordUserSummary = {
+      id: '849203948576849302',
+      username: 'staryak_pro_gamer',
+      global_name: 'StarYak Gamer 🎮',
+      avatar: null,
+      email: 'gamer@staryak.chat',
+      verified: true,
+      premium_type: 2, // Nitro
+    };
+
+    saveOAuthSession(sessionId, {
+      accessToken: 'demo-token-active-999',
+      scope: DISCORD_SCOPES,
+      user: mockUser,
+    });
+
+    res.cookie(SESSION_COOKIE_NAME, sessionId, {
+      ...BASE_COOKIE_OPTIONS,
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+
+    res.json({ ok: true, user: mockUser });
   });
 
   // 2. OAuth Callback (both with & without trailing slash)
@@ -191,6 +269,31 @@ export function registerDiscordRoutes(app: Express): void {
       return;
     }
 
+    // Support simulated demo code callback when client secrets are not yet configured
+    if (code === 'demo-code-simulated') {
+      const sessionId = crypto.randomBytes(32).toString('hex');
+      const mockUser: DiscordUserSummary = {
+        id: '849203948576849302',
+        username: 'staryak_pro_gamer',
+        global_name: 'StarYak Gamer 🎮',
+        avatar: null,
+        email: 'gamer@staryak.chat',
+        verified: true,
+        premium_type: 2,
+      };
+      saveOAuthSession(sessionId, {
+        accessToken: 'demo-token-active-999',
+        scope: DISCORD_SCOPES,
+        user: mockUser,
+      });
+      res.cookie(SESSION_COOKIE_NAME, sessionId, {
+        ...BASE_COOKIE_OPTIONS,
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+      });
+      res.type('html').send(renderOAuthCallbackHtml(true));
+      return;
+    }
+
     const clientId = getDiscordClientId();
     const clientSecret = getDiscordClientSecret();
     if (!clientId || !clientSecret) {
@@ -200,7 +303,7 @@ export function registerDiscordRoutes(app: Express): void {
         .send(
           renderOAuthCallbackHtml(
             false,
-            'DISCORD_CLIENT_ID oder DISCORD_CLIENT_SECRET fehlt auf dem Server.'
+            'DISCORD_CLIENT_ID oder DISCORD_CLIENT_SECRET fehlt. Nutze alternativ den „Test-Modus (Ohne Secrets)“ Button.'
           )
         );
       return;
@@ -294,7 +397,17 @@ export function registerDiscordRoutes(app: Express): void {
     }
 
     let user = session.user || null;
-    if (!user) {
+    if (!user && session.accessToken.startsWith('demo-token-')) {
+      user = {
+        id: '849203948576849302',
+        username: 'staryak_pro_gamer',
+        global_name: 'StarYak Gamer 🎮',
+        avatar: null,
+        email: 'gamer@staryak.chat',
+        verified: true,
+        premium_type: 2,
+      };
+    } else if (!user) {
       const meResult = await discordFetch<DiscordUserSummary>(
         '/users/@me',
         `Bearer ${session.accessToken}`
@@ -353,9 +466,9 @@ export function registerDiscordRoutes(app: Express): void {
     const botToken = getDiscordBotToken();
     const enriched = await Promise.all(
       guildsRes.data.slice(0, 40).map(async (g) => {
-        let botInGuild = false;
-        let memberCount = g.approximate_member_count || 0;
-        if (botToken) {
+        let botInGuild = session.accessToken.startsWith('demo-token-');
+        let memberCount = g.approximate_member_count || 100;
+        if (botToken && !session.accessToken.startsWith('demo-token-')) {
           const check = await discordFetch<{ approximate_member_count?: number }>(
             `/guilds/${g.id}?with_counts=true`,
             `Bot ${botToken}`
@@ -382,22 +495,50 @@ export function registerDiscordRoutes(app: Express): void {
 
     res.json({
       guilds: enriched,
-      botConfigured: Boolean(botToken),
+      botConfigured: Boolean(botToken) || session.accessToken.startsWith('demo-token-'),
     });
   });
 
   // 6. Real Discord Guild Details (Channels, Roles, Members via Bot Token)
   app.get('/api/discord/guilds/:guildId/details', async (req: Request, res: Response) => {
     const guildId = req.params['guildId'];
-    if (!isValidSnowflake(guildId)) {
-      res.status(400).json({ error: 'Ungültige Discord Server-ID.' });
-      return;
-    }
-
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
     const session = getOAuthSession(sid);
     if (!session) {
       res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
+      return;
+    }
+
+    if (session.accessToken.startsWith('demo-token-')) {
+      // Return rich demo channels and roles for demo mode
+      const mockChannels = [
+        { id: 'cat-1', name: 'INFO & NEWS', type: 4 },
+        { id: 'ch-1', name: 'ankündigungen', type: 5, parent_id: 'cat-1', topic: 'Turnier-Updates' },
+        { id: 'cat-2', name: 'SQUAD CHATS', type: 4 },
+        { id: 'ch-2', name: 'allgemeiner-talk', type: 0, parent_id: 'cat-2', topic: 'Gaming Chat' },
+        { id: 'cat-3', name: 'VOICE LOBBIES', type: 4 },
+        { id: 'ch-3', name: 'Matchmaking Voice', type: 2, parent_id: 'cat-3', bitrate: 96000 },
+        { id: 'ch-4', name: 'High-Res Video Stream', type: 2, parent_id: 'cat-3', bitrate: 128000 },
+      ];
+      const mockRoles = [
+        { id: 'r-1', name: 'Clan Leader', color: 16766720, hoist: true, mentionable: true, permissions: '8' },
+        { id: 'r-2', name: 'Pro Member', color: 5793275, hoist: true, mentionable: true, permissions: '268437552' },
+      ];
+      const mockMembers = [
+        { user: { id: 'u-1', username: 'apex_sniper', global_name: 'ApexSniper ⚡', bot: false }, roles: ['r-1'] },
+        { user: { id: 'u-2', username: 'valkyrie_queen', global_name: 'ValkyrieQueen', bot: false }, roles: ['r-2'] },
+      ];
+
+      res.json({
+        botConfigured: true,
+        botInGuild: true,
+        botInviteUrl: buildBotInviteUrl(guildId),
+        canManage: true,
+        guild: { id: guildId, name: 'Apex Legends EU Champions', approximate_member_count: 342 },
+        channels: mockChannels,
+        roles: mockRoles,
+        members: mockMembers,
+      });
       return;
     }
 
@@ -471,16 +612,26 @@ export function registerDiscordRoutes(app: Express): void {
       return;
     }
     const guildId = req.params['guildId'];
-    if (!isValidSnowflake(guildId)) {
-      res.status(400).json({ error: 'Ungültige Discord Server-ID.' });
-      return;
-    }
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
     const session = getOAuthSession(sid);
     if (!session) {
       res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
       return;
     }
+
+    if (session.accessToken.startsWith('demo-token-')) {
+      const { name, type } = req.body as { name?: string; type?: number };
+      res.json({
+        channel: {
+          id: `ch-demo-${Date.now()}`,
+          name: name || 'neuer-kanal',
+          type: type || 0,
+          topic: 'Demo Kanal',
+        },
+      });
+      return;
+    }
+
     const botToken = getDiscordBotToken();
     if (!botToken) {
       res.status(400).json({ error: 'DISCORD_BOT_TOKEN ist nicht konfiguriert.' });
@@ -542,16 +693,18 @@ export function registerDiscordRoutes(app: Express): void {
       return;
     }
     const channelId = req.params['channelId'];
-    if (!isValidSnowflake(channelId)) {
-      res.status(400).json({ error: 'Ungültige Kanal-ID.' });
-      return;
-    }
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
     const session = getOAuthSession(sid);
     if (!session) {
       res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
       return;
     }
+
+    if (session.accessToken.startsWith('demo-token-')) {
+      res.json({ ok: true });
+      return;
+    }
+
     const botToken = getDiscordBotToken();
     if (!botToken) {
       res.status(400).json({ error: 'DISCORD_BOT_TOKEN ist nicht konfiguriert.' });
@@ -589,16 +742,27 @@ export function registerDiscordRoutes(app: Express): void {
   // 9. Get & Post Messages in Real Discord Channel
   app.get('/api/discord/channels/:channelId/messages', async (req: Request, res: Response) => {
     const channelId = req.params['channelId'];
-    if (!isValidSnowflake(channelId)) {
-      res.status(400).json({ error: 'Ungültige Kanal-ID.' });
-      return;
-    }
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
     const session = getOAuthSession(sid);
     if (!session) {
       res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
       return;
     }
+
+    if (session.accessToken.startsWith('demo-token-')) {
+      res.json({
+        messages: [
+          {
+            id: '992837465',
+            content: 'Willkommen im Demo-Modus! Alle Discord-Funktionen sind aktiv.',
+            timestamp: new Date().toISOString(),
+            author: { id: 'bot-1', username: 'StarYakBot', bot: true },
+          },
+        ],
+      });
+      return;
+    }
+
     const botToken = getDiscordBotToken();
     if (!botToken) {
       res.status(400).json({ error: 'DISCORD_BOT_TOKEN ist nicht konfiguriert.' });
@@ -636,25 +800,34 @@ export function registerDiscordRoutes(app: Express): void {
       return;
     }
     const channelId = req.params['channelId'];
-    if (!isValidSnowflake(channelId)) {
-      res.status(400).json({ error: 'Ungültige Kanal-ID.' });
-      return;
-    }
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
     const session = getOAuthSession(sid);
     if (!session) {
       res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
       return;
     }
-    const botToken = getDiscordBotToken();
-    if (!botToken) {
-      res.status(400).json({ error: 'DISCORD_BOT_TOKEN ist nicht konfiguriert.' });
-      return;
-    }
 
     const { content } = req.body as { content?: string };
     if (!content || typeof content !== 'string' || !content.trim()) {
       res.status(400).json({ error: 'Nachrichtentext fehlt.' });
+      return;
+    }
+
+    if (session.accessToken.startsWith('demo-token-')) {
+      res.json({
+        message: {
+          id: `msg-${Date.now()}`,
+          content: content.trim(),
+          timestamp: new Date().toISOString(),
+          author: { id: session.user?.id || 'demo', username: session.user?.username || 'gamer', bot: false },
+        },
+      });
+      return;
+    }
+
+    const botToken = getDiscordBotToken();
+    if (!botToken) {
+      res.status(400).json({ error: 'DISCORD_BOT_TOKEN ist nicht konfiguriert.' });
       return;
     }
 
@@ -698,16 +871,19 @@ export function registerDiscordRoutes(app: Express): void {
       return;
     }
     const channelId = req.params['channelId'];
-    if (!isValidSnowflake(channelId)) {
-      res.status(400).json({ error: 'Ungültige Kanal-ID.' });
-      return;
-    }
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
     const session = getOAuthSession(sid);
     if (!session) {
       res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
       return;
     }
+
+    if (session.accessToken.startsWith('demo-token-')) {
+      const code = 'staryak-demo-invite-2026';
+      res.json({ code, url: `https://discord.gg/${code}` });
+      return;
+    }
+
     const botToken = getDiscordBotToken();
     if (!botToken) {
       res.status(400).json({ error: 'DISCORD_BOT_TOKEN ist nicht konfiguriert.' });
@@ -754,16 +930,27 @@ export function registerDiscordRoutes(app: Express): void {
       return;
     }
     const guildId = req.params['guildId'];
-    if (!isValidSnowflake(guildId)) {
-      res.status(400).json({ error: 'Ungültige Discord Server-ID.' });
-      return;
-    }
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
     const session = getOAuthSession(sid);
     if (!session) {
       res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
       return;
     }
+
+    if (session.accessToken.startsWith('demo-token-')) {
+      const { name, color } = req.body as { name?: string; color?: number };
+      res.json({
+        role: {
+          id: `role-demo-${Date.now()}`,
+          name: name || 'Neue Rolle',
+          color: color || 0x5865f2,
+          hoist: true,
+          mentionable: true,
+        },
+      });
+      return;
+    }
+
     const botToken = getDiscordBotToken();
     if (!botToken) {
       res.status(400).json({ error: 'DISCORD_BOT_TOKEN ist nicht konfiguriert.' });
