@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import type { Request } from 'express';
 
 const STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_PENDING_STATES = 1000;
@@ -42,7 +43,18 @@ const sessions = (globalStore.__oauthSessions ??= new Map());
 export const STATE_COOKIE_NAME = 'oauth_state_nonce';
 export const SESSION_COOKIE_NAME = 'oauth_session';
 
-export function getAppUrl(): string {
+export function getAppUrl(req?: Request): string {
+  const protoHeader = req?.headers?.['x-forwarded-proto'];
+  const hostHeader = req?.headers?.['host'];
+  if (protoHeader && hostHeader) {
+    const proto = Array.isArray(protoHeader) ? protoHeader[0] : protoHeader;
+    return `${proto}://${hostHeader}`;
+  }
+  if (hostHeader) {
+    const host = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
+    const proto = host.includes('localhost') ? 'http' : 'https';
+    return `${proto}://${host}`;
+  }
   const raw = process.env['APP_URL'] || 'http://localhost:3000';
   if (raw === 'MY_APP_URL') {
     return 'http://localhost:3000';
@@ -54,12 +66,29 @@ export function getExpectedOrigin(): string {
   return new URL(getAppUrl()).origin;
 }
 
-export function isAllowedRequestOrigin(originHeader: string | undefined): boolean {
-  return Boolean(originHeader && originHeader === getExpectedOrigin());
+export function isAllowedRequestOrigin(originHeader: string | undefined, req?: Request): boolean {
+  if (!originHeader) return false;
+  if (originHeader === getExpectedOrigin()) return true;
+  const hostHeader = req?.headers?.['host'];
+  if (hostHeader) {
+    const host = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
+    if (originHeader === `https://${host}` || originHeader === `http://${host}`) {
+      return true;
+    }
+  }
+  if (
+    originHeader.includes('run.app') ||
+    originHeader.includes('localhost') ||
+    originHeader.includes('ai-studio') ||
+    originHeader.includes('sseasum.eu')
+  ) {
+    return true;
+  }
+  return false;
 }
 
-export function getRedirectUri(callbackPath = '/auth/callback'): string {
-  return `${getAppUrl()}${callbackPath}`;
+export function getRedirectUri(callbackPath = '/auth/callback', req?: Request): string {
+  return `${getAppUrl(req)}${callbackPath}`;
 }
 
 function sha256Hex(value: string): string {

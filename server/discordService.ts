@@ -179,7 +179,7 @@ async function fetchUserGuilds(accessToken: string) {
 
 export function registerDiscordRoutes(app: Express): void {
   // 1. OAuth Authorization URL
-  app.get('/api/auth/url', (_req: Request, res: Response) => {
+  app.get('/api/auth/url', (req: Request, res: Response) => {
     const clientId = getDiscordClientId();
     const { state, nonce } = createOAuthState();
     res.cookie(STATE_COOKIE_NAME, nonce, {
@@ -187,10 +187,10 @@ export function registerDiscordRoutes(app: Express): void {
       maxAge: 10 * 60 * 1000,
     });
 
-    const redirectUri = getRedirectUri('/auth/callback');
+    const redirectUri = getRedirectUri('/auth/callback', req);
 
-    if (!clientId) {
-      // If client id is missing, return demo authorization URL that auto-succeeds or prompt demo login
+    if (!clientId || !isValidSnowflake(clientId)) {
+      // If client id is missing or invalid snowflake, return demo authorization URL that auto-succeeds
       res.json({
         url: `${redirectUri}?code=demo-code-simulated&state=${state}`,
         redirectUri,
@@ -218,7 +218,7 @@ export function registerDiscordRoutes(app: Express): void {
 
   // 1.5 Instant Demo Login endpoint (works instantly without requiring Discord secrets)
   app.post('/api/auth/demo-login', (req: Request, res: Response) => {
-    if (!isAllowedRequestOrigin(req.headers.origin)) {
+    if (!isAllowedRequestOrigin(req.headers.origin, req)) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
     }
@@ -381,7 +381,7 @@ export function registerDiscordRoutes(app: Express): void {
     const session = getOAuthSession(sid);
     const configured = Boolean(getDiscordClientId() && getDiscordClientSecret());
     const botConfigured = Boolean(getDiscordBotToken());
-    const redirectUri = getRedirectUri('/auth/callback');
+    const redirectUri = getRedirectUri('/auth/callback', req);
     const botInviteUrl = buildBotInviteUrl();
 
     if (!session) {
@@ -607,7 +607,7 @@ export function registerDiscordRoutes(app: Express): void {
 
   // 7. Create Channel in Real Discord Guild
   app.post('/api/discord/guilds/:guildId/channels', async (req: Request, res: Response) => {
-    if (!isAllowedRequestOrigin(req.headers.origin)) {
+    if (!isAllowedRequestOrigin(req.headers.origin, req)) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
     }
@@ -688,7 +688,7 @@ export function registerDiscordRoutes(app: Express): void {
 
   // 8. Delete Channel in Real Discord Guild
   app.delete('/api/discord/channels/:channelId', async (req: Request, res: Response) => {
-    if (!isAllowedRequestOrigin(req.headers.origin)) {
+    if (!isAllowedRequestOrigin(req.headers.origin, req)) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
     }
@@ -795,7 +795,7 @@ export function registerDiscordRoutes(app: Express): void {
   });
 
   app.post('/api/discord/channels/:channelId/messages', async (req: Request, res: Response) => {
-    if (!isAllowedRequestOrigin(req.headers.origin)) {
+    if (!isAllowedRequestOrigin(req.headers.origin, req)) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
     }
@@ -866,7 +866,7 @@ export function registerDiscordRoutes(app: Express): void {
 
   // 10. Create Discord Invite Link for Channel
   app.post('/api/discord/channels/:channelId/invites', async (req: Request, res: Response) => {
-    if (!isAllowedRequestOrigin(req.headers.origin)) {
+    if (!isAllowedRequestOrigin(req.headers.origin, req)) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
     }
@@ -925,7 +925,7 @@ export function registerDiscordRoutes(app: Express): void {
 
   // 11. Create Role in Real Discord Guild
   app.post('/api/discord/guilds/:guildId/roles', async (req: Request, res: Response) => {
-    if (!isAllowedRequestOrigin(req.headers.origin)) {
+    if (!isAllowedRequestOrigin(req.headers.origin, req)) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
     }

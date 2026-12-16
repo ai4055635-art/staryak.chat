@@ -10,6 +10,7 @@ export interface SendParentalOtpResult {
   emailId?: string;
   otpToken?: string;
   expiresAt?: number;
+  mockOtpCode?: string;
   error?: string;
 }
 

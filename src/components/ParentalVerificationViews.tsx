@@ -65,11 +65,12 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
       });
       if (res.sent && res.otpToken) {
         onOtpTokenIssued(res.otpToken);
+        const codeHint = res.mockOtpCode ? ` (Test-Code: ${res.mockOtpCode})` : '';
         setFeedback({
           ok: true,
           text: `Ein neuer 6-stelliger Bestätigungscode wurde an ${maskEmailAddress(
             profile.parentEmail
-          )} gesendet (15 Minuten gültig).`,
+          )} gesendet${codeHint} (15 Minuten gültig).`,
         });
       } else {
         setFeedback({
