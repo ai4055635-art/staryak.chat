@@ -14,6 +14,7 @@ import {
   handleCheckConsentStatus,
   handleCheckSmtpConfig,
   handleTestSmtpDelivery,
+  handleTestExternalSmtpDelivery,
   handleSendAppEmail,
 } from './server/parentalService.ts';
 import { registerDiscordRoutes } from './server/discordService.ts';
@@ -165,9 +166,9 @@ async function startServer() {
     }
   });
 
-  app.post('/api/parental/smtp-test', async (req, res, next) => {
+  app.post('/api/parental/smtp-test-external', async (req, res, next) => {
     try {
-      await handleTestSmtpDelivery(req, res);
+      await handleTestExternalSmtpDelivery(req, res);
     } catch (err) {
       next(err);
     }

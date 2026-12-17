@@ -643,6 +643,54 @@ let lastSmtpAttempt: {
   messageId?: string;
 } | null = null;
 
+export async function handleTestSmtpDelivery(
+  req: ApiRequestLike,
+  res: ApiResponseLike
+): Promise<void> {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+  const smtpHost = process.env['SMTP_HOST']?.trim() || '';
+  if (!smtpHost.includes('resend.com')) {
+    res.status(400).json({
+      ok: false,
+      error: 'Sichere Test-Zustellung über delivered@resend.dev ist nur für Resend SMTP verfügbar.',
+    });
+    return;
+  }
+  const result = await sendViaServerSmtpIfConfigured({
+    to: 'delivered@resend.dev',
+    replyTo: 'no-reply@staryak.chat',
+    subject: 'StarYak Chat SMTP Test',
+    text: 'SMTP delivery check via delivered@resend.dev',
+    html: '<p>SMTP delivery check via delivered@resend.dev</p>',
+  });
+  res.status(result.delivered ? 200 : 502).json(result);
+}
+
+async function createTransporter() {
+  const smtpUrl = process.env['SMTP_URL']?.trim();
+  const gmailUser = process.env['GMAIL_USER']?.trim();
+  const gmailPass = process.env['GMAIL_APP_PASSWORD']?.trim();
+  const smtpHost = process.env['SMTP_HOST']?.trim() || (gmailUser && gmailPass ? 'smtp.gmail.com' : '');
+  const smtpUser = process.env['SMTP_USER']?.trim() || gmailUser || '';
+  const smtpPass = process.env['SMTP_PASS']?.trim() || gmailPass || '';
+  const smtpPort = Number(process.env['SMTP_PORT']?.trim() || 465) || 465;
+
+  return smtpUrl
+    ? nodemailer.createTransport(smtpUrl)
+    : nodemailer.createTransport({
+        host: smtpHost,
+        port: smtpPort,
+        secure: smtpPort === 465 || smtpPort === 2465,
+        auth: { user: smtpUser, pass: smtpPass },
+        connectionTimeout: 8000,
+        greetingTimeout: 8000,
+        socketTimeout: 10000,
+      });
+}
+
 async function sendViaServerSmtpIfConfigured(params: {
   to: string;
   replyTo: string;
@@ -661,7 +709,6 @@ async function sendViaServerSmtpIfConfigured(params: {
   const smtpHost = process.env['SMTP_HOST']?.trim() || (gmailUser && gmailPass ? 'smtp.gmail.com' : '');
   const smtpUser = process.env['SMTP_USER']?.trim() || gmailUser || '';
   const smtpPass = process.env['SMTP_PASS']?.trim() || gmailPass || '';
-  const smtpPort = Number(process.env['SMTP_PORT']?.trim() || 465) || 465;
 
   if (!smtpUrl && (!smtpHost || !smtpUser || !smtpPass)) {
     return { configured: false, delivered: false };
@@ -673,21 +720,11 @@ async function sendViaServerSmtpIfConfigured(params: {
       ? `StarYak Chat <${smtpUser}>`
       : 'StarYak Chat <no-reply@staryak.chat>');
 
+  let activeFrom = fromAddress;
   try {
-    const transporter = smtpUrl
-      ? nodemailer.createTransport(smtpUrl)
-      : nodemailer.createTransport({
-          host: smtpHost,
-          port: smtpPort,
-          secure: smtpPort === 465 || smtpPort === 2465,
-          auth: { user: smtpUser, pass: smtpPass },
-          connectionTimeout: 8000,
-          greetingTimeout: 8000,
-          socketTimeout: 10000,
-        });
-
+    const transporter = await createTransporter();
     const info = await transporter.sendMail({
-      from: fromAddress,
+      from: activeFrom,
       to: params.to,
       replyTo: params.replyTo,
       subject: params.subject,
@@ -698,7 +735,7 @@ async function sendViaServerSmtpIfConfigured(params: {
     lastSmtpAttempt = {
       at: Date.now(),
       delivered: true,
-      fromAddress,
+      fromAddress: activeFrom,
       messageId: info.messageId,
     };
 
@@ -709,10 +746,46 @@ async function sendViaServerSmtpIfConfigured(params: {
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'SMTP-Versand fehlgeschlagen.';
+    if (
+      smtpHost.includes('resend.com') &&
+      activeFrom !== 'StarYak Chat <onboarding@resend.dev>' &&
+      (message.includes('550') ||
+        message.includes('domain') ||
+        message.includes('verify') ||
+        message.includes('not verified') ||
+        message.includes('custom domain'))
+    ) {
+      try {
+        activeFrom = 'StarYak Chat <onboarding@resend.dev>';
+        const retryTransporter = await createTransporter();
+        const info = await retryTransporter.sendMail({
+          from: activeFrom,
+          to: params.to,
+          replyTo: params.replyTo,
+          subject: params.subject,
+          text: params.text,
+          html: params.html,
+        });
+        lastSmtpAttempt = {
+          at: Date.now(),
+          delivered: true,
+          fromAddress: activeFrom,
+          messageId: info.messageId,
+        };
+        return {
+          configured: true,
+          delivered: true,
+          messageId: info.messageId,
+        };
+      } catch {
+        // fall through to error handling
+      }
+    }
+
     lastSmtpAttempt = {
       at: Date.now(),
       delivered: false,
-      fromAddress,
+      fromAddress: activeFrom,
       error: message,
     };
     return {
@@ -779,7 +852,7 @@ export async function handleCheckSmtpConfig(
   });
 }
 
-export async function handleTestSmtpDelivery(
+export async function handleTestExternalSmtpDelivery(
   req: ApiRequestLike,
   res: ApiResponseLike
 ): Promise<void> {
@@ -787,20 +860,12 @@ export async function handleTestSmtpDelivery(
     res.status(405).json({ error: 'Method not allowed' });
     return;
   }
-  const smtpHost = process.env['SMTP_HOST']?.trim() || '';
-  if (!smtpHost.includes('resend.com')) {
-    res.status(400).json({
-      ok: false,
-      error: 'Sichere Test-Zustellung über delivered@resend.dev ist nur für Resend SMTP verfügbar.',
-    });
-    return;
-  }
   const result = await sendViaServerSmtpIfConfigured({
-    to: 'delivered@resend.dev',
+    to: 'ai4055635@gmail.com',
     replyTo: 'no-reply@staryak.chat',
-    subject: 'StarYak Chat SMTP Test',
-    text: 'SMTP delivery check via delivered@resend.dev',
-    html: '<p>SMTP delivery check via delivered@resend.dev</p>',
+    subject: 'StarYak Chat External SMTP Test',
+    text: 'External SMTP delivery check for ai4055635@gmail.com',
+    html: '<p>External SMTP delivery check for ai4055635@gmail.com</p>',
   });
   res.status(result.delivered ? 200 : 502).json(result);
 }
