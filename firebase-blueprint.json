@@ -69,7 +69,7 @@
         },
         "ageGroup": {
           "type": "string",
-          "enum": ["adult_16_plus", "under_16"]
+          "enum": ["unter13", "13-15", "ab16", "adult_16_plus", "under_16"]
         },
         "parentEmail": {
           "type": "string",
@@ -77,11 +77,11 @@
         },
         "parentVerificationStatus": {
           "type": "string",
-          "enum": ["not_required", "pending", "in_review", "approved", "rejected"]
+          "enum": ["not_required", "pending", "in_review", "approved", "rejected", "wartet_auf_eltern"]
         },
         "accountStatus": {
           "type": "string",
-          "enum": ["active", "locked_pending_parent"]
+          "enum": ["aktiv", "wartet_auf_eltern", "active", "locked_pending_parent"]
         },
         "parentVerificationId": {
           "type": "string",
@@ -95,6 +95,20 @@
           "type": "number"
         },
         "minorSafetyMode": {
+          "type": "boolean"
+        },
+        "termsVersion": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "parentConsentToken": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "parentTokenExpiresAt": {
+          "type": "number"
+        },
+        "allowStrangersDM": {
           "type": "boolean"
         },
         "createdAt": {
@@ -524,6 +538,50 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ParentTokenDoc": {
+      "title": "ParentTokenDoc",
+      "description": "7-day parental consent tokens for 13-15 minor registration approval.",
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "childName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "childUsername": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "parentEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "number"
+        },
+        "expiresAt": {
+          "type": "number"
+        },
+        "used": {
+          "type": "boolean"
+        },
+        "decision": {
+          "type": "string",
+          "enum": ["approved", "rejected"]
+        },
+        "decidedAt": {
+          "type": "number"
+        }
+      },
+      "required": ["token", "userId", "childName", "createdAt", "expiresAt", "used"]
     }
   },
   "firestore": {
@@ -534,6 +592,10 @@
     "/usernames/{username}": {
       "schema": { "$ref": "#/entities/UsernameLookupDoc" },
       "description": "Unique @username handle lookup for username+password authentication."
+    },
+    "/parent_tokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/ParentTokenDoc" },
+      "description": "7-day parental consent tokens for 13-15 minor registration approval."
     },
     "/mail/{mailId}": {
       "schema": { "$ref": "#/entities/MailOutboxDoc" },

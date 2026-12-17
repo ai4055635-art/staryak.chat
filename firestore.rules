@@ -45,6 +45,23 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    // Parent token validation blueprint
+    function isValidParentToken(data, tokenId) {
+      return data.keys().hasAll(['token', 'userId', 'childName', 'createdAt', 'expiresAt', 'used'])
+        && data.keys().hasOnly(['token', 'userId', 'childName', 'childUsername', 'parentEmail', 'createdAt', 'expiresAt', 'used', 'decision', 'decidedAt'])
+        && data.token == tokenId
+        && data.token is string && data.token.size() >= 32 && data.token.size() <= 128
+        && isValidId(data.userId)
+        && data.childName is string && data.childName.size() <= 80
+        && (!('childUsername' in data) || (data.childUsername is string && data.childUsername.size() <= 32))
+        && (!('parentEmail' in data) || (data.parentEmail is string && data.parentEmail.size() <= 120))
+        && data.createdAt is number
+        && data.expiresAt is number
+        && data.used is bool
+        && (!('decision' in data) || data.decision in ['approved', 'rejected'])
+        && (!('decidedAt' in data) || data.decidedAt is number);
+    }
+
     // UserProfileDoc validation blueprint
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
@@ -59,6 +76,7 @@ service cloud.firestore {
           'birthDate', 'ageGroup', 'parentEmail', 'parentVerificationStatus',
           'accountStatus', 'parentVerificationId',
           'parentRejectionReason', 'verifiedAt', 'minorSafetyMode',
+          'termsVersion', 'parentConsentToken', 'parentTokenExpiresAt', 'allowStrangersDM',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
@@ -79,21 +97,23 @@ service cloud.firestore {
         && (!('gamingModeOnboardingDone' in data) || data.gamingModeOnboardingDone is bool)
         && (!('ageConfirmed16' in data) || data.ageConfirmed16 is bool)
         && (!('birthDate' in data) || (data.birthDate is string && data.birthDate.size() <= 10))
-        && (!('ageGroup' in data) || data.ageGroup in ['adult_16_plus', 'under_16'])
+        && (!('ageGroup' in data) || data.ageGroup in ['unter13', '13-15', 'ab16', 'adult_16_plus', 'under_16'])
         && (!('parentEmail' in data) || (data.parentEmail is string && data.parentEmail.size() <= 120))
-        && (!('parentVerificationStatus' in data) || data.parentVerificationStatus in ['not_required', 'pending', 'in_review', 'approved', 'rejected'])
-        && (!('accountStatus' in data) || data.accountStatus in ['active', 'locked_pending_parent'])
+        && (!('parentVerificationStatus' in data) || data.parentVerificationStatus in ['not_required', 'pending', 'in_review', 'approved', 'rejected', 'wartet_auf_eltern'])
+        && (!('accountStatus' in data) || data.accountStatus in ['aktiv', 'wartet_auf_eltern', 'active', 'locked_pending_parent'])
         && (!('parentVerificationId' in data) || (data.parentVerificationId is string && data.parentVerificationId.size() <= 128))
         && (!('parentRejectionReason' in data) || (data.parentRejectionReason is string && data.parentRejectionReason.size() <= 300))
         && (!('verifiedAt' in data) || data.verifiedAt is number)
         && (!('minorSafetyMode' in data) || data.minorSafetyMode is bool)
+        && (!('termsVersion' in data) || (data.termsVersion is string && data.termsVersion.size() <= 30))
+        && (!('parentConsentToken' in data) || (data.parentConsentToken is string && data.parentConsentToken.size() <= 128))
+        && (!('parentTokenExpiresAt' in data) || data.parentTokenExpiresAt is number)
+        && (!('allowStrangersDM' in data) || data.allowStrangersDM is bool)
         && (
           !('ageGroup' in data)
-          || data.ageGroup != 'under_16'
+          || (data.ageGroup != 'under_16' && data.ageGroup != '13-15')
           || (
-            data.parentEmail is string && data.parentEmail.size() >= 5
-            && data.parentEmail != data.contact
-            && data.gamingMode == false
+            data.gamingMode == false
           )
         )
         && data.createdAt is timestamp
@@ -281,6 +301,21 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // 7-day Parental Consent Tokens for 13-15 minor registration
+    match /parent_tokens/{tokenId} {
+      allow get: if isValidId(tokenId);
+      allow create: if isValidId(tokenId)
+        && isSignedIn()
+        && isValidParentToken(incoming(), tokenId)
+        && request.auth.uid == incoming().userId;
+      allow update: if isValidId(tokenId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['used', 'decision', 'decidedAt'])
+        && incoming().used == true
+        && incoming().decision in ['approved', 'rejected']
+        && existing().used == false;
+      allow list, delete: if false;
+    }
+
     // Users collection (PII strictly owner-isolated)
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -291,10 +326,10 @@ service cloud.firestore {
         && isValidUserProfile(incoming(), userId)
         && (
           !('ageGroup' in incoming())
-          || incoming().ageGroup != 'under_16'
+          || (incoming().ageGroup != 'under_16' && incoming().ageGroup != '13-15')
           || (
-            incoming().parentVerificationStatus == 'pending'
-            && incoming().accountStatus == 'locked_pending_parent'
+            (incoming().accountStatus == 'wartet_auf_eltern' || incoming().accountStatus == 'locked_pending_parent')
+            && incoming().gamingMode == false
           )
         )
         && incoming().createdAt == request.time
@@ -308,29 +343,15 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           !('ageGroup' in existing())
-          || existing().ageGroup != 'under_16'
+          || (existing().ageGroup != 'under_16' && existing().ageGroup != '13-15')
           || (
-            incoming().ageGroup == 'under_16'
+            (incoming().ageGroup == 'under_16' || incoming().ageGroup == '13-15')
             && incoming().gamingMode == false
-            && incoming().minorSafetyMode == true
-            && incoming().parentEmail == existing().parentEmail
             && (
-              incoming().parentVerificationStatus != 'approved'
-              || (
-                incoming().accountStatus == 'active'
-                && incoming().parentVerificationId is string
-                && (
-                  incoming().parentVerificationId.matches('^otp-[a-f0-9]{12}$')
-                  || (
-                    'parentVerificationId' in existing()
-                    && existing().parentVerificationId is string
-                    && existing().parentVerificationId.size() > 0
-                    && incoming().parentVerificationId == existing().parentVerificationId
-                  )
-                )
-                && incoming().verifiedAt is number
-                && incoming().verifiedAt > 0
-              )
+              incoming().accountStatus == 'wartet_auf_eltern'
+              || incoming().accountStatus == 'locked_pending_parent'
+              || incoming().accountStatus == 'aktiv'
+              || incoming().accountStatus == 'active'
             )
           )
         )
@@ -341,7 +362,8 @@ service cloud.firestore {
             'gamingMode', 'gamingModeOnboardingDone', 'ageConfirmed16',
             'birthDate', 'ageGroup', 'parentEmail', 'parentVerificationStatus',
             'accountStatus', 'parentVerificationId', 'parentRejectionReason',
-            'verifiedAt', 'minorSafetyMode', 'diditSessionId', 'updatedAt'
+            'verifiedAt', 'minorSafetyMode', 'termsVersion', 'parentConsentToken',
+            'parentTokenExpiresAt', 'allowStrangersDM', 'diditSessionId', 'updatedAt'
           ])
         );
 

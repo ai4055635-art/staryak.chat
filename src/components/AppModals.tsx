@@ -999,7 +999,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       return;
     }
     if (
-      store.profile.ageGroup === 'under_16' &&
+      (store.profile.ageGroup === '13-15' || store.profile.ageGroup === 'under_16') &&
       store.profile.parentEmail &&
       trimmedEmail === store.profile.parentEmail.trim().toLowerCase()
     ) {
@@ -1251,17 +1251,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </form>
 
         {/* Gaming-Modus Toggle / Jugendschutz */}
-        {store.profile.ageGroup === 'under_16' ? (
+        {store.profile.ageGroup === '13-15' || store.profile.ageGroup === 'under_16' ? (
           <div className="p-4 rounded-2xl bg-emerald-500/8 border border-emerald-400/25 flex items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="text-sm font-semibold text-white flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>Jugendschutz unter 16 aktiv</span>
+                <span>Jugendschutz (13–15 Jahre) aktiv</span>
               </p>
               <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-                Strenge Schutz-Voreinstellungen aktiv (privates Profil, eingeschränkte
-                Sichtbarkeit, Schutz vor unerwünschten Kontaktaufnahmen). Der Gaming-Modus ist
-                erst ab 16 Jahren verfügbar.
+                Schutz-Voreinstellungen aktiv: Profil privat, keine Direktnachrichten von
+                Unbekannten, Meldefunktion aktiv. Der Gaming-Modus ist erst ab 16 Jahren verfügbar.
               </p>
             </div>
           </div>

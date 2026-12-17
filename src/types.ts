@@ -24,14 +24,37 @@ export interface SupportSyncReply {
   timestamp: number;
 }
 
-export type AgeGroup = 'adult_16_plus' | 'under_16';
+export type AgeGroup =
+  | 'unter13'
+  | '13-15'
+  | 'ab16'
+  | 'adult_16_plus'
+  | 'under_16';
 export type ParentVerificationStatus =
   | 'not_required'
   | 'pending'
   | 'in_review'
   | 'approved'
-  | 'rejected';
-export type AccountStatus = 'active' | 'locked_pending_parent';
+  | 'rejected'
+  | 'wartet_auf_eltern';
+export type AccountStatus =
+  | 'aktiv'
+  | 'wartet_auf_eltern'
+  | 'active'
+  | 'locked_pending_parent';
+
+export interface ParentConsentTokenDoc {
+  token: string;
+  userId: string;
+  childName: string;
+  childUsername: string;
+  parentEmail?: string;
+  createdAt: number;
+  expiresAt: number;
+  used: boolean;
+  decision?: 'approved' | 'rejected';
+  decidedAt?: number;
+}
 
 export interface UserProfile {
   name: string;
@@ -57,6 +80,10 @@ export interface UserProfile {
   parentRejectionReason?: string;
   verifiedAt?: number;
   minorSafetyMode?: boolean;
+  termsVersion?: string;
+  parentConsentToken?: string;
+  parentTokenExpiresAt?: number;
+  allowStrangersDM?: boolean;
 }
 
 export interface StarNote {

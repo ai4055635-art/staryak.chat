@@ -231,7 +231,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
           </button>
 
           {/* Discord & Gaming-Hub Button (Gaming Plan only & 16+) */}
-          {onOpenDiscordHub && profile.ageGroup !== 'under_16' && profile.gamingMode && (
+          {onOpenDiscordHub && profile.ageGroup !== '13-15' && profile.ageGroup !== 'under_16' && profile.gamingMode && (
             <button
               type="button"
               onClick={onOpenDiscordHub}
@@ -481,7 +481,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
       )}
 
       {/* Discord Server & Voice/Video Hub Shortcut (Gaming Plan only & 16+) */}
-      {onOpenDiscordHub && profile.ageGroup !== 'under_16' && profile.gamingMode && (
+      {onOpenDiscordHub && profile.ageGroup !== '13-15' && profile.ageGroup !== 'under_16' && profile.gamingMode && (
         <div className="mx-3 mt-2.5 shrink-0">
           <button
             type="button"

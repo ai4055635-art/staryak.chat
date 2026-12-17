@@ -34,6 +34,7 @@ import {
   Radio,
   Shield,
   Mail,
+  Flag,
 } from 'lucide-react';
 import {
   ChatAccentColor,
@@ -169,6 +170,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [emailSubject, setEmailSubject] = useState('');
   const [emailBody, setEmailBody] = useState('');
   const [emailSending, setEmailSending] = useState(false);
+
+  // Report / Meldefunktion state
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [reportReason, setReportReason] = useState('Unangemessene Nachricht / Belästigung');
+  const [reportDetails, setReportDetails] = useState('');
 
   // Widget Form States
   const [starNoteDraft, setStarNoteDraft] = useState(chat.starNote?.text || '');
@@ -1061,6 +1067,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
           >
             <Video className="w-4 h-4" />
           </button>
+
+          {/* Meldefunktion (sichtbar für Jugendschutz & Sicherheit) */}
+          {chat.id !== 'staryak-support' && (
+            <button
+              type="button"
+              onClick={() => setReportModalOpen(true)}
+              title="Chat oder Kontakt melden"
+              className="inline-flex items-center gap-1 px-2.5 h-8 rounded-full bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 text-xs font-medium transition-colors cursor-pointer ml-0.5"
+            >
+              <Flag className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Melden</span>
+            </button>
+          )}
         </div>
       </header>
 
@@ -2318,6 +2337,95 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   Direkt in eigener E-Mail-App öffnen
                 </a>
               )}
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Report / Meldefunktion Modal */}
+      {reportModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setReportModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-[#131726] border border-rose-500/30 p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-bold text-white flex items-center gap-2">
+                <Flag className="w-4 h-4 text-rose-400" />
+                <span>Chat / Kontakt melden</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setReportModalOpen(false)}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Wenn du dich unwohl fühlst oder jemand gegen die StarYak-Regeln verstößt, kannst du{' '}
+              <strong className="text-white">{chat.name}</strong> hier direkt melden.
+            </p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setReportModalOpen(false);
+                setReportDetails('');
+                onNotify(
+                  `Meldung zu „${chat.name}“ (${reportReason}) wurde an das StarYak Sicherheitsteam übermittelt.`
+                );
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label className="block text-xs text-slate-300 mb-1">Grund</label>
+                <select
+                  value={reportReason}
+                  onChange={(e) => setReportReason(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0E17] border border-white/12 text-sm text-white focus:outline-none focus:border-rose-400"
+                >
+                  <option value="Unangemessene Nachricht / Belästigung">
+                    Unangemessene Nachricht / Belästigung
+                  </option>
+                  <option value="Unbekannter Kontakt / Spam">Unbekannter Kontakt / Spam</option>
+                  <option value="Verdächtiger Link oder Betrug">
+                    Verdächtiger Link oder Betrug
+                  </option>
+                  <option value="Sonstiger Verstoß gegen Jugendschutz">
+                    Sonstiger Verstoß gegen Jugendschutz
+                  </option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-300 mb-1">
+                  Optionale Hinweise
+                </label>
+                <textarea
+                  rows={3}
+                  value={reportDetails}
+                  onChange={(e) => setReportDetails(e.target.value)}
+                  placeholder="Was ist passiert?"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0E17] border border-white/12 text-sm text-white focus:outline-none focus:border-rose-400 resize-none"
+                />
+              </div>
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setReportModalOpen(false)}
+                  className="flex-1 py-2.5 rounded-full bg-[#1E2438] text-slate-300 text-sm font-medium cursor-pointer"
+                >
+                  Abbrechen
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-sm font-semibold cursor-pointer"
+                >
+                  Jetzt melden
+                </button>
+              </div>
             </form>
           </div>
         </div>

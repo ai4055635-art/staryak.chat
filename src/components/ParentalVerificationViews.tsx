@@ -1,164 +1,485 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
-  KeyRound,
+  Clock,
+  Edit2,
   Lock,
   LogOut,
   Mail,
+  RefreshCw,
+  Shield,
+  ShieldAlert,
   ShieldCheck,
+  Trash2,
+  XCircle,
 } from 'lucide-react';
 import { UserProfile } from '../types';
 import {
-  sendParentalOtpEmail,
-  verifyParentalOtpCode,
+  checkMyParentConsentStatus,
+  fetchParentConsentTokenInfo,
+  respondToParentConsentToken,
+  sendParentalConsentLink,
 } from '../services/parentalClient';
-import { maskEmailAddress } from '../utils/ageAndEmail';
+import { isValidEmailAddress, maskEmailAddress } from '../utils/ageAndEmail';
 import { LegalModal, LegalTab } from './AppModals';
 
-interface PendingParentWaitingViewProps {
+// ==========================================
+// 1. External Parent Confirmation Page
+// Route: /eltern-bestaetigung?token=...
+// ==========================================
+interface ParentConsentExternalViewProps {
+  token?: string;
+  onNavigateHome?: () => void;
+}
+
+export const ParentConsentExternalView: React.FC<ParentConsentExternalViewProps> = ({
+  token: initialToken,
+  onNavigateHome,
+}) => {
+  const [token, setToken] = useState<string>(initialToken || '');
+  const [loading, setLoading] = useState(true);
+  const [childName, setChildName] = useState<string>('');
+  const [expiresAt, setExpiresAt] = useState<number | null>(null);
+  const [tokenError, setTokenError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [resultState, setResultState] = useState<'approved' | 'rejected' | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
+
+  useEffect(() => {
+    // If not supplied via props, read from URL search query
+    let activeToken = initialToken;
+    if (!activeToken && typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      activeToken = params.get('token') || '';
+    }
+    setToken(activeToken || '');
+
+    if (!activeToken) {
+      setLoading(false);
+      setTokenError('Kein gültiges Token im Link angegeben. Bitte verwende den Link aus der E-Mail.');
+      return;
+    }
+
+    let isMounted = true;
+    (async () => {
+      try {
+        const info = await fetchParentConsentTokenInfo(activeToken);
+        if (!isMounted) return;
+        if (!info.valid) {
+          setTokenError(
+            info.error ||
+              'Dieser Bestätigungslink ist ungültig oder nach 7 Tagen abgelaufen. Das Konto wurde möglicherweise bereits gelöscht oder freigeschaltet.'
+          );
+        } else {
+          // Note requirement: "Die Seite zeigt: Name des Kindes (nur Anzeigename), Erklärung und zwei Buttons 'Ich stimme zu' und 'Ich lehne ab'."
+          setChildName(info.childName || 'Dein Kind');
+          if (info.expiresAt) setExpiresAt(info.expiresAt);
+        }
+      } catch {
+        if (isMounted) {
+          setTokenError('Der Status des Bestätigungslinks konnte nicht geladen werden.');
+        }
+      } finally {
+        if (isMounted) setLoading(false);
+      }
+    })();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [initialToken]);
+
+  const handleRespond = async (decision: 'approved' | 'rejected') => {
+    if (!token || submitting) return;
+
+    if (
+      decision === 'rejected' &&
+      !window.confirm(
+        `Möchtest du die Registrierung wirklich ablehnen? Das Konto von ${childName} und alle bisherigen Daten werden sofort unwiderruflich gelöscht.`
+      )
+    ) {
+      return;
+    }
+
+    setSubmitting(true);
+    setFeedback(null);
+
+    try {
+      const res = await respondToParentConsentToken(token, decision);
+      if (!res.ok) {
+        setFeedback(res.error || 'Aktion fehlgeschlagen. Bitte versuche es erneut.');
+        return;
+      }
+
+      setResultState(decision);
+      if (decision === 'approved') {
+        setFeedback(
+          `Vielen Dank! Du hast der Nutzung zugestimmt. Das Konto von ${
+            res.childName || childName
+          } wurde aktiviert. Alle Jugendschutzeinstellungen sind eingerichtet und deine E-Mail-Adresse wurde datenschutzkonform aus unserem System gelöscht.`
+        );
+      } else {
+        setFeedback(
+          `Die Registrierung wurde abgelehnt. Das Konto von ${
+            res.childName || childName
+          } und sämtliche Daten wurden unwiderruflich gelöscht. Deine E-Mail-Adresse wurde entfernt.`
+        );
+      }
+    } catch {
+      setFeedback('Netzwerkfehler. Bitte versuche es später erneut.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const daysRemaining = expiresAt
+    ? Math.max(0, Math.ceil((expiresAt - Date.now()) / (24 * 60 * 60 * 1000)))
+    : null;
+
+  return (
+    <div className="min-h-screen w-full starry-canvas flex flex-col items-center justify-center px-4 py-8">
+      <div className="w-full max-w-xl bg-[#131726]/95 border border-white/12 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+        {/* Header */}
+        <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-4">
+          <div className="flex items-center gap-3">
+            <img src="/staryak-logo.png" alt="StarYak" className="w-10 h-10 object-contain" />
+            <div>
+              <h1 className="font-display text-lg font-bold text-white">StarYak Chat</h1>
+              <p className="text-xs text-slate-400">Einwilligung der Eltern / Erziehungsberechtigten</p>
+            </div>
+          </div>
+          <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-[#6366F1]/15 text-[#8B9BFF] border border-[#6366F1]/30 flex items-center gap-1.5 shrink-0">
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>Jugendschutz</span>
+          </span>
+        </div>
+
+        {/* Loading */}
+        {loading && (
+          <div className="py-12 flex flex-col items-center justify-center gap-3 text-slate-300">
+            <RefreshCw className="w-6 h-6 animate-spin text-[#8B9BFF]" />
+            <p className="text-sm">Link wird verifiziert…</p>
+          </div>
+        )}
+
+        {/* Invalid / Expired Token */}
+        {!loading && tokenError && (
+          <div className="space-y-4">
+            <div className="p-4 rounded-2xl bg-rose-500/12 border border-rose-500/30 flex items-start gap-3">
+              <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+              <div className="text-xs text-slate-200 leading-relaxed space-y-1">
+                <p className="font-semibold text-rose-300">Bestätigungslink ungültig oder abgelaufen</p>
+                <p>{tokenError}</p>
+              </div>
+            </div>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Aus Sicherheits- und Datenschutzgründen sind Bestätigungslinks genau 7 Tage gültig und können nur einmal genutzt werden.
+              Wenn keine Bestätigung erfolgte, wurde das Konto deines Kindes automatisch gelöscht. Dein Kind kann sich jederzeit neu registrieren.
+            </p>
+            {onNavigateHome && (
+              <button
+                type="button"
+                onClick={onNavigateHome}
+                className="w-full py-3 rounded-full bg-[#1E2438] hover:bg-[#28314D] text-slate-200 text-xs font-semibold cursor-pointer"
+              >
+                Zur Startseite
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Action completed: Approved or Rejected */}
+        {!loading && !tokenError && resultState && (
+          <div className="space-y-5">
+            <div
+              className={`p-5 rounded-2xl border flex items-start gap-3.5 ${
+                resultState === 'approved'
+                  ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-200'
+                  : 'bg-rose-500/12 border-rose-500/30 text-rose-200'
+              }`}
+            >
+              {resultState === 'approved' ? (
+                <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0 mt-0.5" />
+              ) : (
+                <XCircle className="w-6 h-6 text-rose-400 shrink-0 mt-0.5" />
+              )}
+              <div className="text-xs sm:text-sm leading-relaxed space-y-2">
+                <p className="font-bold text-white text-base">
+                  {resultState === 'approved' ? 'Zustimmung erteilt' : 'Registrierung abgelehnt'}
+                </p>
+                <p>{feedback}</p>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-[#0B0E17] border border-white/8 text-xs text-slate-400 space-y-2">
+              <p className="flex items-center gap-2 text-slate-300 font-medium">
+                <Shield className="w-4 h-4 text-emerald-400" />
+                <span>Datenschutz-Garantie</span>
+              </p>
+              <p>
+                Deine E-Mail-Adresse wurde gemäß DSGVO unmittelbar nach dieser Entscheidung gelöscht und wird von uns nicht für Werbezwecke oder andere Zwecke gespeichert.
+              </p>
+            </div>
+
+            {onNavigateHome && (
+              <button
+                type="button"
+                onClick={onNavigateHome}
+                className="w-full py-3 rounded-full bg-[#1E2438] hover:bg-[#28314D] text-slate-200 text-xs font-semibold cursor-pointer"
+              >
+                Schließen
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Decision Pending Form */}
+        {!loading && !tokenError && !resultState && (
+          <div className="space-y-5">
+            {/* Child display name only (requirement: "Die Seite zeigt: Name des Kindes (nur Anzeigename)") */}
+            <div className="p-4 rounded-2xl bg-[#6366F1]/10 border border-[#8B9BFF]/30 space-y-2">
+              <div className="text-xs text-slate-400">Anfrage zur Registrierung für:</div>
+              <div className="text-xl font-bold text-white tracking-wide">{childName}</div>
+              <div className="text-xs text-slate-300">Altersgruppe: 13 bis 15 Jahre</div>
+            </div>
+
+            {/* Explanation */}
+            <div className="space-y-3 text-xs sm:text-sm text-slate-300 leading-relaxed bg-[#0B0E17] p-4 sm:p-5 rounded-2xl border border-white/10">
+              <p className="font-semibold text-white">
+                Erklärung zum Jugendschutz &amp; Voreinstellungen (13–15 Jahre):
+              </p>
+              <ul className="space-y-2 text-xs text-slate-300 list-disc list-inside">
+                <li>
+                  <strong className="text-white">Profil ist privat:</strong> Dein Kind ist nicht öffentlich suchbar und Fremde können das Profil nicht einsehen.
+                </li>
+                <li>
+                  <strong className="text-white">Keine Direktnachrichten von Unbekannten:</strong> Nur bestätigte Kontakte können Nachrichten senden.
+                </li>
+                <li>
+                  <strong className="text-white">Gaming-Modus gesperrt:</strong> Spiele- und Wettkampf-Features sind erst ab 16 Jahren verfügbar.
+                </li>
+                <li>
+                  <strong className="text-white">Meldefunktion stets aktiv:</strong> Unangemessene Inhalte oder Kontakte können jederzeit gemeldet werden.
+                </li>
+              </ul>
+              <p className="text-xs text-slate-400 pt-2 border-t border-white/8">
+                Mit deiner Zustimmung wird das Konto aktiviert. Deine E-Mail-Adresse wird sofort nach der Entscheidung gelöscht.
+                Bei Ablehnung oder falls innerhalb von {daysRemaining !== null ? `${daysRemaining} Tagen` : '7 Tagen'} keine Entscheidung getroffen wird,
+                werden das Konto und sämtliche Daten automatisch und unwiderruflich gelöscht.
+              </p>
+            </div>
+
+            {feedback && <p className="text-xs text-rose-400 leading-relaxed">{feedback}</p>}
+
+            {/* Two Action Buttons */}
+            <div className="flex flex-col sm:flex-row gap-3 pt-2">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleRespond('approved')}
+                className="flex-1 min-h-[48px] px-6 py-3 rounded-full bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 disabled:opacity-50 text-white font-semibold text-sm shadow-lg shadow-emerald-500/20 inline-flex items-center justify-center gap-2 cursor-pointer transition-all"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{submitting ? 'Wird gespeichert…' : 'Ich stimme zu'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleRespond('rejected')}
+                className="flex-1 min-h-[48px] px-6 py-3 rounded-full bg-rose-950/60 hover:bg-rose-900/80 border border-rose-500/40 disabled:opacity-50 text-rose-200 font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-all"
+              >
+                <XCircle className="w-4 h-4 text-rose-400" />
+                <span>{submitting ? 'Wird verarbeitet…' : 'Ich lehne ab'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Footer info */}
+        <div className="pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
+          <a href="mailto:support@staryak.chat" className="text-[#8B9BFF] hover:underline">
+            Support: support@staryak.chat
+          </a>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setLegalTab('agb')}
+              className="hover:text-white cursor-pointer"
+            >
+              AGB
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalTab('datenschutz')}
+              className="hover:text-white cursor-pointer"
+            >
+              Datenschutz
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {legalTab && <LegalModal initialTab={legalTab} onClose={() => setLegalTab(null)} />}
+    </div>
+  );
+};
+
+// ==========================================
+// 2. Child Waiting View
+// Status: "wartet_auf_eltern"
+// Required:
+// - Title: "Wir warten auf die Bestätigung deiner Eltern"
+// - Option "E-Mail ändern"
+// - Option "Konto löschen"
+// ==========================================
+export interface PendingParentWaitingViewProps {
   profile: UserProfile;
-  otpToken?: string | null;
-  getIdToken: () => Promise<string | null>;
-  onOtpTokenIssued: (token: string) => void;
-  onParentOtpApproved: (details: {
-    parentVerificationId: string;
-    verifiedAt: number;
-  }) => void;
+  getIdToken?: () => Promise<string | null>;
+  onParentApproved?: () => void;
+  onUpdateParentEmail?: (newEmail: string) => Promise<void>;
+  onDeleteAccount?: () => Promise<void>;
   onSignOut: () => Promise<void>;
+  // Backwards compatibility props
+  otpToken?: string | null;
+  onOtpTokenIssued?: (token: string) => void;
+  onParentOtpApproved?: (details: { parentVerificationId: string; verifiedAt: number }) => void;
 }
 
 export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> = ({
   profile,
-  otpToken,
   getIdToken,
-  onOtpTokenIssued,
-  onParentOtpApproved,
+  onParentApproved,
+  onUpdateParentEmail,
+  onDeleteAccount,
   onSignOut,
 }) => {
-  const [consentChecked, setConsentChecked] = useState(false);
-  const [otpInput, setOtpInput] = useState('');
-  const [verifying, setVerifying] = useState(false);
-  const [resending, setResending] = useState(false);
-  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(
-    null
-  );
+  const [editingEmail, setEditingEmail] = useState(false);
+  const [newEmail, setNewEmail] = useState('');
+  const [emailSaving, setEmailSaving] = useState(false);
+  const [checkingStatus, setCheckingStatus] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
 
-  const handleSendOtp = async () => {
-    if (resending || !profile.parentEmail) return;
-    setResending(true);
+  const handleCheckStatus = async () => {
+    if (checkingStatus) return;
+    setCheckingStatus(true);
     setFeedback(null);
     try {
-      const token = await getIdToken();
-      if (!token) {
-        setFeedback({
-          ok: false,
-          text: 'Sitzung abgelaufen. Bitte melde dich erneut an.',
-        });
+      const idToken = getIdToken ? await getIdToken() : null;
+      if (!idToken) {
+        setFeedback({ ok: false, text: 'Sitzung abgelaufen. Bitte melde dich erneut an.' });
         return;
       }
-      const res = await sendParentalOtpEmail(token, {
-        childUsername: profile.username || profile.name,
-        childEmail: profile.contact,
-        parentEmail: profile.parentEmail,
-        birthDate: profile.birthDate,
-      });
-      if (res.sent && res.otpToken) {
-        onOtpTokenIssued(res.otpToken);
-        const codeHint = res.mockOtpCode ? ` (Test-Code: ${res.mockOtpCode})` : '';
+      const res = await checkMyParentConsentStatus(idToken);
+      if (res.status === 'approved') {
         setFeedback({
           ok: true,
-          text: `Ein neuer 6-stelliger Bestätigungscode wurde an ${maskEmailAddress(
-            profile.parentEmail
-          )} gesendet${codeHint} (15 Minuten gültig).`,
+          text: 'Super! Deine Eltern haben zugestimmt. Dein Konto wird jetzt freigeschaltet!',
         });
-      } else {
+        if (onParentApproved) {
+          setTimeout(() => onParentApproved(), 1000);
+        }
+      } else if (res.status === 'rejected' || res.status === 'expired_deleted') {
         setFeedback({
           ok: false,
-          text:
-            res.error ||
-            'Eltern-E-Mail konnte gerade nicht versendet werden. Bitte prüfe die Resend-Konfiguration.',
+          text: 'Die Bestätigung wurde abgelehnt oder ist abgelaufen. Das Konto wird entfernt.',
+        });
+        if (onDeleteAccount) {
+          setTimeout(() => void onDeleteAccount(), 2000);
+        }
+      } else {
+        setFeedback({
+          ok: true,
+          text: 'Deine Eltern haben noch nicht reagiert. Wir warten weiterhin auf die Bestätigung.',
         });
       }
+    } catch {
+      setFeedback({ ok: false, text: 'Status konnte gerade nicht geprüft werden.' });
     } finally {
-      setResending(false);
+      setCheckingStatus(false);
     }
   };
 
-  const handleVerifyOtp = async (e: React.FormEvent) => {
+  const handleSaveEmail = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (verifying) return;
-
-    if (!consentChecked) {
-      setFeedback({
-        ok: false,
-        text: 'Bitte setze zuerst den Bestätigungshaken der Eltern bzw. Erziehungsberechtigten.',
-      });
+    const clean = newEmail.trim().toLowerCase();
+    if (!isValidEmailAddress(clean)) {
+      setFeedback({ ok: false, text: 'Bitte gib eine gültige Eltern-E-Mail-Adresse ein.' });
       return;
     }
-
-    const cleanCode = otpInput.replace(/\D/g, '');
-    if (cleanCode.length !== 6) {
-      setFeedback({
-        ok: false,
-        text: 'Bitte gib den vollständigen 6-stelligen Code aus der Eltern-E-Mail ein.',
-      });
-      return;
-    }
-
-    setVerifying(true);
+    setEmailSaving(true);
     setFeedback(null);
     try {
-      const idToken = await getIdToken();
-      if (!idToken) {
-        setFeedback({
-          ok: false,
-          text: 'Sitzung abgelaufen. Bitte melde dich erneut an.',
-        });
-        return;
+      if (onUpdateParentEmail) {
+        await onUpdateParentEmail(clean);
       }
-
-      const res = await verifyParentalOtpCode(idToken, {
-        otp: cleanCode,
-        otpToken: otpToken || undefined,
-        consentChecked: true,
+      const idToken = getIdToken ? await getIdToken() : null;
+      if (idToken) {
+        await sendParentalConsentLink(idToken, {
+          childUsername: profile.username || profile.name,
+          childName: profile.name || profile.username,
+          parentEmail: clean,
+        });
+      }
+      setFeedback({
+        ok: true,
+        text: `Der Bestätigungslink wurde erfolgreich an ${maskEmailAddress(clean)} gesendet!`,
       });
-
-      if (!res.verified || !res.parentVerificationId || !res.verifiedAt) {
-        setFeedback({
-          ok: false,
-          text:
-            res.error ||
-            'Der 6-stellige Code ist ungültig oder abgelaufen. Bitte fordere einen neuen Code an.',
-        });
-        return;
-      }
-
-      onParentOtpApproved({
-        parentVerificationId: res.parentVerificationId,
-        verifiedAt: res.verifiedAt,
+      setEditingEmail(false);
+      setNewEmail('');
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        text: (err as Error)?.message || 'E-Mail konnte nicht aktualisiert werden.',
       });
     } finally {
-      setVerifying(false);
+      setEmailSaving(false);
+    }
+  };
+
+  const handleDeleteAccountClick = async () => {
+    if (
+      !window.confirm(
+        'Möchtest du dein Konto und alle bisherigen Daten wirklich unwiderruflich löschen?'
+      )
+    ) {
+      return;
+    }
+    setDeleting(true);
+    setFeedback(null);
+    try {
+      if (onDeleteAccount) {
+        await onDeleteAccount();
+      } else {
+        await onSignOut();
+      }
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        text: (err as Error)?.message || 'Konto konnte nicht gelöscht werden.',
+      });
+      setDeleting(false);
     }
   };
 
   return (
-    <div className="min-h-screen w-full starry-canvas flex flex-col items-center justify-center px-5 py-10">
-      <div className="w-full max-w-lg bg-[#131726]/95 border border-white/12 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
+    <div className="min-h-screen w-full starry-canvas flex flex-col items-center justify-center px-4 py-8">
+      <div className="w-full max-w-lg bg-[#131726]/95 border border-white/12 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+        {/* Header */}
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <img
-              src="/staryak-logo.png"
-              alt="StarYak"
-              className="w-10 h-10 object-contain"
-            />
+            <img src="/staryak-logo.png" alt="StarYak" className="w-10 h-10 object-contain" />
             <div>
-              <h1 className="font-display text-lg font-bold text-white">
-                Eltern-Bestätigung per 6-stelligem Code
+              {/* Exact required title: "Wir warten auf die Bestätigung deiner Eltern" */}
+              <h1 className="font-display text-base sm:text-lg font-bold text-white">
+                Wir warten auf die Bestätigung deiner Eltern
               </h1>
               <p className="text-xs text-slate-400">
-                Konto: <span className="text-[#8B9BFF]">@{profile.username}</span>
+                Angemeldet als <span className="text-[#8B9BFF]">@{profile.username}</span>
               </p>
             </div>
           </div>
@@ -168,105 +489,114 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
           </span>
         </div>
 
-        <div className="p-4 rounded-2xl bg-[#6366F1]/12 border border-[#8B9BFF]/30 flex items-start gap-3">
-          <ShieldCheck className="w-5 h-5 text-[#8B9BFF] shrink-0 mt-0.5" />
-          <div className="text-xs text-slate-200 leading-relaxed space-y-1">
-            <p className="font-semibold text-white">
-              Bestätigung durch Eltern / Erziehungsberechtigte erforderlich
-            </p>
-            <p>
-              Wir haben einen <strong className="text-white">6-stelligen Bestätigungscode</strong>{' '}
-              an{' '}
-              <strong className="text-[#FBBF24]">
-                {profile.parentEmail ? maskEmailAddress(profile.parentEmail) : 'deine Eltern-E-Mail'}
-              </strong>{' '}
-              gesendet. Bitte setzt gemeinsam den Bestätigungshaken und gebt den 6-stelligen Code
-              ein, um den Chat freizuschalten.
-            </p>
+        {/* Info box */}
+        <div className="p-4 rounded-2xl bg-[#6366F1]/12 border border-[#8B9BFF]/30 space-y-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-white">
+            <Clock className="w-4 h-4 text-[#FBBF24]" />
+            <span>E-Mail-Bestätigung ausstehend (Gültigkeit: 7 Tage)</span>
           </div>
+          <p className="text-xs text-slate-300 leading-relaxed">
+            Wir haben einen Bestätigungslink an{' '}
+            <strong className="text-white">
+              {profile.parentEmail ? maskEmailAddress(profile.parentEmail) : 'deine Eltern'}
+            </strong>{' '}
+            gesendet. Sobald ein Elternteil auf &quot;Ich stimme zu&quot; klickt, wird dein StarYak Chat
+            automatisch freigeschaltet.
+          </p>
         </div>
 
-        <form onSubmit={handleVerifyOtp} className="space-y-4">
-          <label className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-[#0B0E17] border border-white/12 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={consentChecked}
-              onChange={(e) => setConsentChecked(e.target.checked)}
-              className="mt-0.5 h-4 w-4 rounded border-white/25 bg-[#131726] text-[#6366F1] focus:ring-[#8B9BFF] cursor-pointer shrink-0"
-              required
-            />
-            <span className="text-xs text-slate-200 leading-relaxed">
-              Ich bestätige als Elternteil / Erziehungsberechtigter (mindestens 18 Jahre), dass{' '}
-              <strong className="text-white">@{profile.username}</strong> StarYak Chat mit aktivem
-              Jugendschutz nutzen darf.
-            </span>
-          </label>
+        {/* Feedback message */}
+        {feedback && (
+          <p
+            className={`text-xs p-3 rounded-xl border leading-relaxed ${
+              feedback.ok
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+            }`}
+          >
+            {feedback.text}
+          </p>
+        )}
 
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5 flex items-center gap-1.5">
-              <KeyRound className="w-3.5 h-3.5 text-[#FBBF24]" />
-              <span>6-stelliger Bestätigungscode aus der Eltern-E-Mail</span>
+        {/* Option 1: E-Mail ändern */}
+        {editingEmail ? (
+          <form onSubmit={handleSaveEmail} className="p-4 rounded-2xl bg-[#0B0E17] border border-white/12 space-y-3">
+            <label className="block text-xs font-medium text-slate-200">
+              Neue E-Mail-Adresse eines Elternteils:
             </label>
             <input
-              type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              value={otpInput}
-              onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              placeholder="000000"
-              className="w-full px-4 py-3.5 rounded-xl bg-[#0B0E17] border border-white/15 text-center text-2xl font-bold font-mono tracking-[0.45em] text-white placeholder:text-slate-600 focus:outline-none focus:border-[#8B9BFF]"
+              type="email"
+              value={newEmail}
+              onChange={(e) => setNewEmail(e.target.value)}
+              placeholder="eltern@beispiel.de"
               required
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#131726] border border-white/15 text-white text-xs placeholder:text-slate-500 focus:outline-none focus:border-[#8B9BFF]"
             />
-          </div>
-
-          {feedback && (
-            <p
-              className={`text-xs leading-relaxed ${
-                feedback.ok ? 'text-emerald-400' : 'text-rose-400'
-              }`}
-            >
-              {feedback.text}
-            </p>
-          )}
-
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                disabled={emailSaving}
+                className="flex-1 py-2 px-3 rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {emailSaving ? 'Speichert…' : 'Neuen Link senden'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingEmail(false);
+                  setNewEmail('');
+                }}
+                className="py-2 px-3 rounded-full bg-[#1E2438] text-slate-300 text-xs cursor-pointer hover:bg-[#28314D]"
+              >
+                Abbrechen
+              </button>
+            </div>
+          </form>
+        ) : (
           <div className="flex flex-col sm:flex-row gap-2.5">
             <button
-              type="submit"
-              disabled={verifying || !consentChecked || otpInput.length !== 6}
-              className="flex-1 min-h-[48px] px-4 py-2.5 rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+              type="button"
+              onClick={() => setEditingEmail(true)}
+              className="flex-1 min-h-[44px] px-4 py-2.5 rounded-full bg-[#0B0E17] border border-white/15 hover:border-[#8B9BFF] text-slate-200 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
-              <CheckCircle2 className="w-4 h-4" />
-              <span>{verifying ? 'Code wird geprüft…' : 'Bestätigen & freischalten'}</span>
+              <Edit2 className="w-3.5 h-3.5 text-[#8B9BFF]" />
+              <span>E-Mail ändern</span>
             </button>
 
             <button
               type="button"
-              disabled={resending || !profile.parentEmail}
-              onClick={() => void handleSendOtp()}
-              className="flex-1 min-h-[48px] px-4 py-2.5 rounded-full bg-[#0B0E17] border border-white/15 hover:border-[#8B9BFF] disabled:opacity-50 text-slate-200 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+              disabled={checkingStatus}
+              onClick={() => void handleCheckStatus()}
+              className="flex-1 min-h-[44px] px-4 py-2.5 rounded-full bg-[#1A1F33] hover:bg-[#232A45] border border-white/10 text-white text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
-              <Mail className="w-4 h-4 text-[#FBBF24]" />
-              <span>{resending ? 'Sendet…' : '6-stelligen Code senden'}</span>
+              <RefreshCw className={`w-3.5 h-3.5 text-[#FBBF24] ${checkingStatus ? 'animate-spin' : ''}`} />
+              <span>{checkingStatus ? 'Prüft…' : 'Status prüfen'}</span>
             </button>
           </div>
-        </form>
+        )}
 
-        <div className="p-3 rounded-xl bg-[#0B0E17] border border-white/8 text-[11px] text-slate-400 flex items-center justify-between gap-2">
-          <span>Jugendschutz nach Freischaltung:</span>
-          <span className="text-emerald-300 font-medium">
-            Privates Profil · Kein Gaming-Modus
-          </span>
+        {/* Protection information */}
+        <div className="p-3.5 rounded-xl bg-[#0B0E17] border border-white/8 text-[11px] text-slate-400 space-y-1">
+          <p className="text-slate-300 font-medium flex items-center gap-1.5">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Voreinstellungen für 13 bis 15 Jahre nach Bestätigung:</span>
+          </p>
+          <p>• Profil privat · Keine DMs von Fremden · Gaming-Modus gesperrt · Meldefunktion aktiv</p>
         </div>
 
-        <div className="pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
-          <a
-            href="mailto:support@sseasum.eu"
-            className="text-[#8B9BFF] hover:underline"
+        {/* Option 2: Konto löschen */}
+        <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-white/10 text-xs">
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={() => void handleDeleteAccountClick()}
+            className="inline-flex items-center gap-1.5 text-rose-400 hover:text-rose-300 cursor-pointer disabled:opacity-50"
           >
-            Hilfe: support@sseasum.eu
-          </a>
-          <div className="flex items-center gap-3">
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>{deleting ? 'Löscht…' : 'Konto löschen'}</span>
+          </button>
+
+          <div className="flex items-center gap-3 text-slate-400">
             <button
               type="button"
               onClick={() => setLegalTab('datenschutz')}
@@ -277,7 +607,7 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
             <button
               type="button"
               onClick={() => void onSignOut()}
-              className="inline-flex items-center gap-1 text-rose-300 hover:text-rose-200 cursor-pointer"
+              className="inline-flex items-center gap-1 text-slate-300 hover:text-white cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>Abmelden</span>
@@ -286,9 +616,7 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
         </div>
       </div>
 
-      {legalTab && (
-        <LegalModal initialTab={legalTab} onClose={() => setLegalTab(null)} />
-      )}
+      {legalTab && <LegalModal initialTab={legalTab} onClose={() => setLegalTab(null)} />}
     </div>
   );
 };

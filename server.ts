@@ -7,6 +7,10 @@ import { GoogleGenAI } from '@google/genai';
 import {
   handleSendParentalOtp,
   handleVerifyParentalOtp,
+  handleSendParentConsentLink,
+  handleGetParentTokenInfo,
+  handleRespondParentToken,
+  handleCheckConsentStatus,
 } from './server/parentalService';
 import { registerDiscordRoutes } from './server/discordService';
 
@@ -155,6 +159,22 @@ async function startServer() {
 
   app.post('/api/parental/verify-otp', async (req, res) => {
     await handleVerifyParentalOtp(req, res);
+  });
+
+  app.post('/api/parental/send-link', async (req, res) => {
+    await handleSendParentConsentLink(req, res);
+  });
+
+  app.get('/api/parental/token-info', async (req, res) => {
+    await handleGetParentTokenInfo(req, res);
+  });
+
+  app.post('/api/parental/respond-link', async (req, res) => {
+    await handleRespondParentToken(req, res);
+  });
+
+  app.get('/api/parental/check-status', async (req, res) => {
+    await handleCheckConsentStatus(req, res);
   });
 
   app.get('/api/yaki/status', (_req, res) => {

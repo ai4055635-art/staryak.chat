@@ -236,6 +236,7 @@ function serializeProfileFields(_uid: string, profile: UserProfile) {
   const validAiTone =
     profile.aiTone === 'sachlich' || profile.aiTone === 'kreativ' ? profile.aiTone : 'locker';
   const validParentStatus =
+    profile.parentVerificationStatus === 'wartet_auf_eltern' ||
     profile.parentVerificationStatus === 'pending' ||
     profile.parentVerificationStatus === 'in_review' ||
     profile.parentVerificationStatus === 'approved' ||
@@ -243,13 +244,29 @@ function serializeProfileFields(_uid: string, profile: UserProfile) {
       ? profile.parentVerificationStatus
       : 'not_required';
 
-  const isUnder16 = profile.ageGroup === 'under_16';
+  const isMinor = profile.ageGroup === '13-15' || profile.ageGroup === 'under_16';
+  const validAgeGroup =
+    profile.ageGroup === '13-15'
+      ? '13-15'
+      : profile.ageGroup === 'unter13'
+      ? 'unter13'
+      : profile.ageGroup === 'under_16'
+      ? 'under_16'
+      : profile.ageGroup === 'ab16'
+      ? 'ab16'
+      : 'ab16';
+
+  const validAccountStatus =
+    profile.accountStatus === 'wartet_auf_eltern' || profile.accountStatus === 'locked_pending_parent'
+      ? (profile.accountStatus === 'wartet_auf_eltern' ? 'wartet_auf_eltern' : 'locked_pending_parent')
+      : (profile.accountStatus === 'aktiv' ? 'aktiv' : 'active');
+
   const safeVerifiedAt =
     typeof profile.verifiedAt === 'number' && Number.isFinite(profile.verifiedAt)
       ? profile.verifiedAt
       : 0;
 
-  return {
+  const payload: Record<string, unknown> = {
     ownerId: _uid,
     name: (profile.name || '').slice(0, 80),
     username: normalizeUsername(profile.username || '').slice(0, 32),
@@ -258,25 +275,45 @@ function serializeProfileFields(_uid: string, profile: UserProfile) {
     avatarColor: (profile.avatarColor || '#4F5BD5').slice(0, 20),
     avatarEmoji: (profile.avatarEmoji || '').slice(0, 16),
     workspace: validWorkspace,
-    ghostMode: Boolean(profile.ghostMode),
+    ghostMode: isMinor ? true : Boolean(profile.ghostMode),
     secretPin: cleanPin,
     onboarded: Boolean(profile.onboarded),
     aiTone: validAiTone,
-    gamingMode: isUnder16 ? false : Boolean(profile.gamingMode),
+    gamingMode: isMinor ? false : Boolean(profile.gamingMode),
     gamingModeOnboardingDone: Boolean(profile.gamingModeOnboardingDone),
     ageConfirmed16: Boolean(profile.ageConfirmed16),
-    birthDate: (profile.birthDate || '').slice(0, 10),
-    ageGroup: isUnder16 ? 'under_16' : 'adult_16_plus',
-    parentEmail: (profile.parentEmail || '').trim().toLowerCase().slice(0, 120),
+    ageGroup: validAgeGroup,
     parentVerificationStatus: validParentStatus,
-    accountStatus:
-      profile.accountStatus === 'locked_pending_parent' ? 'locked_pending_parent' : 'active',
+    accountStatus: validAccountStatus,
     parentVerificationId: (profile.parentVerificationId || '').slice(0, 128),
     parentRejectionReason: (profile.parentRejectionReason || '').slice(0, 300),
     verifiedAt: safeVerifiedAt,
-    minorSafetyMode: isUnder16 ? true : Boolean(profile.minorSafetyMode),
+    minorSafetyMode: isMinor ? true : Boolean(profile.minorSafetyMode),
+    termsVersion: (profile.termsVersion || '2026.1').slice(0, 32),
+    allowStrangersDM: isMinor ? false : Boolean(profile.allowStrangersDM ?? true),
     updatedAt: serverTimestamp(),
   };
+
+  // Delete parent email upon decision (approved or rejected)
+  if (profile.parentVerificationStatus === 'approved' || profile.parentVerificationStatus === 'rejected') {
+    payload.parentEmail = '';
+  } else if (profile.parentEmail) {
+    payload.parentEmail = profile.parentEmail.trim().toLowerCase().slice(0, 120);
+  } else {
+    payload.parentEmail = '';
+  }
+
+  if (profile.parentConsentToken) {
+    payload.parentConsentToken = profile.parentConsentToken.slice(0, 128);
+  }
+  if (profile.parentTokenExpiresAt) {
+    payload.parentTokenExpiresAt = profile.parentTokenExpiresAt;
+  }
+  if (profile.birthDate) {
+    payload.birthDate = profile.birthDate.slice(0, 10);
+  }
+
+  return payload;
 }
 
 export async function loadUserStoreFromFirestore(uid: string): Promise<StarYakStore | null> {
@@ -307,14 +344,27 @@ export async function loadUserStoreFromFirestore(uid: string): Promise<StarYakSt
       gamingModeOnboardingDone: Boolean(userData.gamingModeOnboardingDone),
       ageConfirmed16: Boolean(userData.ageConfirmed16),
       birthDate: userData.birthDate ? String(userData.birthDate) : undefined,
-      ageGroup: userData.ageGroup === 'under_16' ? 'under_16' : 'adult_16_plus',
+      ageGroup:
+        userData.ageGroup === '13-15'
+          ? '13-15'
+          : userData.ageGroup === 'unter13'
+          ? 'unter13'
+          : userData.ageGroup === 'under_16'
+          ? 'under_16'
+          : userData.ageGroup === 'ab16'
+          ? 'ab16'
+          : 'ab16',
       parentEmail: userData.parentEmail ? String(userData.parentEmail) : undefined,
       parentVerificationStatus:
         (userData.parentVerificationStatus as UserProfile['parentVerificationStatus']) ||
         'not_required',
       accountStatus:
-        userData.accountStatus === 'locked_pending_parent'
+        userData.accountStatus === 'wartet_auf_eltern'
+          ? 'wartet_auf_eltern'
+          : userData.accountStatus === 'locked_pending_parent'
           ? 'locked_pending_parent'
+          : userData.accountStatus === 'aktiv'
+          ? 'aktiv'
           : 'active',
       parentVerificationId: userData.parentVerificationId
         ? String(userData.parentVerificationId)
@@ -324,6 +374,10 @@ export async function loadUserStoreFromFirestore(uid: string): Promise<StarYakSt
         : undefined,
       verifiedAt: typeof userData.verifiedAt === 'number' ? userData.verifiedAt : undefined,
       minorSafetyMode: Boolean(userData.minorSafetyMode),
+      termsVersion: userData.termsVersion ? String(userData.termsVersion) : '2026.1',
+      parentConsentToken: userData.parentConsentToken ? String(userData.parentConsentToken) : undefined,
+      parentTokenExpiresAt: typeof userData.parentTokenExpiresAt === 'number' ? userData.parentTokenExpiresAt : undefined,
+      allowStrangersDM: userData.allowStrangersDM !== undefined ? Boolean(userData.allowStrangersDM) : true,
     };
 
     const chatsPath = `users/${uid}/chats`;
@@ -451,6 +505,10 @@ const ALLOWED_PROFILE_DOC_KEYS = new Set([
   'parentRejectionReason',
   'verifiedAt',
   'minorSafetyMode',
+  'termsVersion',
+  'parentConsentToken',
+  'parentTokenExpiresAt',
+  'allowStrangersDM',
   'createdAt',
   'updatedAt',
 ]);

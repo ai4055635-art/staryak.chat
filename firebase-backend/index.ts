@@ -4,6 +4,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import * as functionsV1 from 'firebase-functions/v1';
 import { setGlobalOptions } from 'firebase-functions/v2';
 import { HttpsError, onCall, onRequest } from 'firebase-functions/v2/https';
+import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { defineSecret } from 'firebase-functions/params';
 
 // ---------------------------------------------------------------------------
@@ -957,3 +958,76 @@ export const onFreshdeskAgentReply = onRequest(
     res.status(200).json({ ok: true, uid, messageId });
   }
 );
+
+// ---------------------------------------------------------------------------
+// 5. Scheduled Cloud Function: Automatische Löschung unbestätigter 13-15 Konten nach 7 Tagen
+// ---------------------------------------------------------------------------
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
+export const cleanupExpiredParentVerifications = onSchedule(
+  {
+    schedule: 'every 24 hours',
+    region: 'europe-west1',
+  },
+  async () => {
+    const now = Date.now();
+    const cutoffMs = now - SEVEN_DAYS_MS;
+
+    const pendingSnap = await db
+      .collection('users')
+      .where('accountStatus', 'in', ['wartet_auf_eltern', 'locked_pending_parent'])
+      .limit(250)
+      .get();
+
+    for (const userDoc of pendingSnap.docs) {
+      const data = userDoc.data() as {
+        username?: string;
+        parentTokenExpiresAt?: number;
+        createdAt?: FirebaseFirestore.Timestamp;
+      };
+      const createdAtMs = data.createdAt ? data.createdAt.toMillis() : 0;
+      const expiresAtMs =
+        typeof data.parentTokenExpiresAt === 'number' && data.parentTokenExpiresAt > 0
+          ? data.parentTokenExpiresAt
+          : createdAtMs > 0
+          ? createdAtMs + SEVEN_DAYS_MS
+          : 0;
+
+      if (!expiresAtMs || expiresAtMs > now) {
+        continue;
+      }
+
+      const uid = userDoc.id;
+      const username = typeof data.username === 'string' ? data.username.trim().toLowerCase() : '';
+
+      if (username) {
+        await db.collection('usernames').doc(username).delete().catch(() => {});
+      }
+
+      const tokenSnaps = await db
+        .collection('parent_tokens')
+        .where('userId', '==', uid)
+        .get()
+        .catch(() => null);
+      if (tokenSnaps) {
+        await Promise.all(tokenSnaps.docs.map((t) => t.ref.delete().catch(() => {})));
+      }
+
+      await db.recursiveDelete(userDoc.ref).catch(() => {});
+      await admin.auth().deleteUser(uid).catch(() => {});
+    }
+
+    // Zusätzlich abgelaufene Token-Dokumente bereinigen
+    const expiredTokensSnap = await db
+      .collection('parent_tokens')
+      .where('expiresAt', '<=', cutoffMs)
+      .limit(250)
+      .get()
+      .catch(() => null);
+
+    if (expiredTokensSnap) {
+      await Promise.all(expiredTokensSnap.docs.map((t) => t.ref.delete().catch(() => {})));
+    }
+  }
+);
+

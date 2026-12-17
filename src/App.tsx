@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
   onAuthStateChanged,
   signInWithEmailAndPassword,
   signOut,
@@ -62,9 +63,15 @@ import {
   sendSupportMessageToFreshdesk,
   subscribeToSupportLatestReply,
 } from './services/freshdeskFunctions';
-import { sendParentalOtpEmail } from './services/parentalClient';
+import {
+  checkMyParentConsentStatus,
+  sendParentalConsentLink,
+} from './services/parentalClient';
 import { LandingOnboarding, RegisterAccountPayload } from './components/LandingOnboarding';
-import { PendingParentWaitingView } from './components/ParentalVerificationViews';
+import {
+  ParentConsentExternalView,
+  PendingParentWaitingView,
+} from './components/ParentalVerificationViews';
 import { ChatSidebar } from './components/ChatSidebar';
 import { ChatView } from './components/ChatView';
 import { YakiView } from './components/YakiView';
@@ -135,6 +142,14 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [showLandingPreview, setShowLandingPreview] = useState(false);
   const [parentOtpToken, setParentOtpToken] = useState<string | null>(null);
+  const [parentConsentRoute, setParentConsentRoute] = useState<{ active: boolean; token: string }>(() => {
+    if (typeof window === 'undefined') return { active: false, token: '' };
+    const path = window.location.pathname;
+    const params = new URLSearchParams(window.location.search);
+    const tok = params.get('token')?.trim() || '';
+    const isRoute = path.includes('/eltern-bestaetigung') || (tok.length >= 32 && !params.has('invite'));
+    return { active: isRoute, token: tok };
+  });
   const [pendingInvite, setPendingInvite] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const params = new URLSearchParams(window.location.search);
@@ -230,9 +245,50 @@ export default function App() {
       try {
         const cloudStore = await loadUserStoreFromFirestore(user.uid);
         if (cloudStore) {
+          let finalProfile: UserProfile = { ...cloudStore.profile, onboarded: true };
+
+          const isWaitingMinor =
+            (finalProfile.ageGroup === '13-15' || finalProfile.ageGroup === 'under_16') &&
+            (finalProfile.accountStatus === 'wartet_auf_eltern' ||
+              finalProfile.accountStatus === 'locked_pending_parent');
+
+          if (isWaitingMinor) {
+            try {
+              const idToken = await user.getIdToken();
+              const statusRes = await checkMyParentConsentStatus(idToken);
+              if (statusRes.status === 'approved') {
+                finalProfile = {
+                  ...finalProfile,
+                  accountStatus: 'aktiv',
+                  parentVerificationStatus: 'approved',
+                  parentEmail: undefined,
+                  verifiedAt: statusRes.verifiedAt || Date.now(),
+                  termsVersion: statusRes.termsVersion || '2026.1',
+                  minorSafetyMode: true,
+                  ghostMode: true,
+                  gamingMode: false,
+                  gamingModeOnboardingDone: true,
+                  allowStrangersDM: false,
+                };
+                await saveProfileToFirestore(user.uid, finalProfile).catch(() => {});
+              } else if (statusRes.status === 'rejected' || statusRes.status === 'expired_deleted') {
+                await clearAllUserDataInFirestore(user.uid).catch(() => {});
+                await deleteUser(user).catch(async () => {
+                  await signOut(auth).catch(() => {});
+                });
+                clearStore();
+                setStore(INITIAL_STORE);
+                notify('Dein Konto wurde abgelehnt oder ist nach 7 Tagen abgelaufen und wurde gelöscht.');
+                return;
+              }
+            } catch {
+              // ignore network errors on consent check
+            }
+          }
+
           setStore({
             ...cloudStore,
-            profile: { ...cloudStore.profile, onboarded: true },
+            profile: finalProfile,
             chats: ensureSupportThread(cloudStore.chats),
           });
         } else {
@@ -523,10 +579,46 @@ export default function App() {
       const cred = await signInWithEmailAndPassword(auth, loginEmail, password);
       const cloudStore = await loadUserStoreFromFirestore(cred.user.uid);
       if (cloudStore) {
-        const hydratedProfile: UserProfile = {
+        let hydratedProfile: UserProfile = {
           ...cloudStore.profile,
           onboarded: true,
         };
+        const isWaitingMinor =
+          (hydratedProfile.ageGroup === '13-15' || hydratedProfile.ageGroup === 'under_16') &&
+          (hydratedProfile.accountStatus === 'wartet_auf_eltern' ||
+            hydratedProfile.accountStatus === 'locked_pending_parent');
+        if (isWaitingMinor) {
+          try {
+            const idToken = await cred.user.getIdToken();
+            const statusRes = await checkMyParentConsentStatus(idToken);
+            if (statusRes.status === 'approved') {
+              hydratedProfile = {
+                ...hydratedProfile,
+                accountStatus: 'aktiv',
+                parentVerificationStatus: 'approved',
+                parentEmail: undefined,
+                verifiedAt: statusRes.verifiedAt || Date.now(),
+                termsVersion: statusRes.termsVersion || '2026.1',
+                minorSafetyMode: true,
+                ghostMode: true,
+                gamingMode: false,
+                gamingModeOnboardingDone: true,
+                allowStrangersDM: false,
+              };
+              await saveProfileToFirestore(cred.user.uid, hydratedProfile).catch(() => {});
+            } else if (statusRes.status === 'rejected' || statusRes.status === 'expired_deleted') {
+              await clearAllUserDataInFirestore(cred.user.uid).catch(() => {});
+              await deleteUser(cred.user).catch(async () => {
+                await signOut(auth).catch(() => {});
+              });
+              clearStore();
+              setStore(INITIAL_STORE);
+              return 'Dieses Konto wurde von den Eltern abgelehnt oder ist nach 7 Tagen abgelaufen und wurde gelöscht.';
+            }
+          } catch {
+            // ignore consent check error
+          }
+        }
         setStore({
           ...cloudStore,
           chats: ensureSupportThread(cloudStore.chats),
@@ -565,7 +657,7 @@ export default function App() {
         .toUpperCase()
         .slice(0, 2);
 
-      const isUnder16 = payload.ageGroup === 'under_16';
+      const isMinor = payload.ageGroup === '13-15' || payload.ageGroup === 'under_16';
       const cleanHandle = normalizeUsername(payload.username);
 
       const newProfile: UserProfile = {
@@ -578,14 +670,17 @@ export default function App() {
         avatarEmoji: payload.avatarEmoji,
         secretPin: payload.secretPin,
         ageConfirmed16: payload.ageConfirmed16,
-        birthDate: payload.birthDate,
         ageGroup: payload.ageGroup,
-        parentEmail: isUnder16 ? payload.parentEmail : undefined,
-        parentVerificationStatus: isUnder16 ? 'pending' : 'not_required',
-        accountStatus: isUnder16 ? 'locked_pending_parent' : 'active',
-        minorSafetyMode: isUnder16,
+        parentEmail: isMinor ? payload.parentEmail : undefined,
+        parentVerificationStatus: isMinor ? 'wartet_auf_eltern' : 'not_required',
+        accountStatus: isMinor ? 'wartet_auf_eltern' : 'aktiv',
+        minorSafetyMode: isMinor,
+        ghostMode: isMinor ? true : storeRef.current.profile.ghostMode,
         gamingMode: false,
-        gamingModeOnboardingDone: isUnder16 ? true : false,
+        gamingModeOnboardingDone: isMinor ? true : false,
+        allowStrangersDM: !isMinor,
+        termsVersion: '2026.1',
+        verifiedAt: isMinor ? 0 : Date.now(),
         onboarded: true,
       };
 
@@ -603,25 +698,26 @@ export default function App() {
 
       let parentInviteSent = false;
       let parentInviteError: string | undefined;
-      if (isUnder16 && payload.parentEmail) {
+      if (isMinor && payload.parentEmail) {
         try {
           const idToken = await cred.user.getIdToken();
-          const inviteRes = await sendParentalOtpEmail(idToken, {
+          const linkRes = await sendParentalConsentLink(idToken, {
             childUsername: cleanHandle,
-            childEmail: payload.email,
+            childName: payload.name,
             parentEmail: payload.parentEmail,
-            birthDate: payload.birthDate,
           });
-          parentInviteSent = Boolean(inviteRes.sent);
-          parentInviteError = inviteRes.error;
-          if (inviteRes.otpToken) {
-            updateParentOtpToken(inviteRes.otpToken);
+          parentInviteSent = Boolean(linkRes.sent);
+          parentInviteError = linkRes.error;
+          if (linkRes.token) {
+            newProfile.parentConsentToken = linkRes.token;
+            newProfile.parentTokenExpiresAt = linkRes.expiresAt;
+            await saveProfileToFirestore(cred.user.uid, newProfile).catch(() => {});
           }
         } catch (inviteErr) {
           parentInviteError =
             inviteErr instanceof Error
               ? inviteErr.message
-              : '6-stelliger Eltern-Code konnte nicht gesendet werden.';
+              : 'Bestätigungslink an Eltern konnte nicht gesendet werden.';
         }
       }
 
@@ -656,13 +752,16 @@ export default function App() {
       profile: { ...prev.profile, onboarded: true },
     }));
     const p = storeRef.current.profile;
-    const isUnder16Pending =
-      p.ageGroup === 'under_16' && p.parentVerificationStatus !== 'approved';
-    if (isUnder16Pending) {
+    const isMinorPending =
+      (p.ageGroup === '13-15' || p.ageGroup === 'under_16') &&
+      p.accountStatus !== 'active' &&
+      p.accountStatus !== 'aktiv' &&
+      p.parentVerificationStatus !== 'approved';
+    if (isMinorPending) {
       notify(
         verified
-          ? 'E-Mail bestätigt! Bitte schließe jetzt die Eltern-Bestätigung per 6-stelligem Code ab.'
-          : 'Bitte schließe jetzt die Eltern-Bestätigung per 6-stelligem Code ab.'
+          ? 'E-Mail bestätigt! Wir warten nun auf die Bestätigung deiner Eltern.'
+          : 'Wir warten auf die Bestätigung deiner Eltern.'
       );
       return;
     }
@@ -695,6 +794,27 @@ export default function App() {
     setYakiOpen(false);
     setShowSettings(false);
     notify('Erfolgreich abgemeldet.');
+  };
+
+  const handleDeletePendingAccount = async () => {
+    const currentUser = auth.currentUser;
+    updateParentOtpToken(null);
+    if (currentUser) {
+      await clearAllUserDataInFirestore(currentUser.uid).catch(() => {});
+      await deleteUser(currentUser).catch(async () => {
+        await signOut(auth).catch(() => {});
+      });
+    }
+    clearStore();
+    setAwaitingEmailVerification(false);
+    setShowLandingPreview(false);
+    setStore(INITIAL_STORE);
+    setDiscordServers(DEFAULT_DISCORD_SERVERS);
+    setDiscordHubOpen(false);
+    setActiveChatId(null);
+    setYakiOpen(false);
+    setShowSettings(false);
+    notify('Dein Konto und alle gespeicherten Daten wurden gelöscht.');
   };
 
   // Handle ?invite=Name links once onboarded
@@ -987,6 +1107,20 @@ export default function App() {
     notify(`„${params.name}“ erstellt.`);
   };
 
+  if (parentConsentRoute.active) {
+    return (
+      <ParentConsentExternalView
+        token={parentConsentRoute.token}
+        onNavigateHome={() => {
+          if (typeof window !== 'undefined') {
+            window.history.replaceState({}, '', '/');
+          }
+          setParentConsentRoute({ active: false, token: '' });
+        }}
+      />
+    );
+  }
+
   if (!store.profile.onboarded || awaitingEmailVerification || showLandingPreview) {
     return (
       <LandingOnboarding
@@ -1006,12 +1140,15 @@ export default function App() {
     );
   }
 
-  const isLockedUnder16 =
-    store.profile.ageGroup === 'under_16' &&
-    (store.profile.accountStatus !== 'active' ||
-      store.profile.parentVerificationStatus !== 'approved');
+  const isMinorAccount =
+    store.profile.ageGroup === '13-15' || store.profile.ageGroup === 'under_16';
+  const isLockedMinor =
+    isMinorAccount &&
+    store.profile.accountStatus !== 'active' &&
+    store.profile.accountStatus !== 'aktiv' &&
+    store.profile.parentVerificationStatus !== 'approved';
 
-  if (isLockedUnder16) {
+  if (isLockedMinor) {
     return (
       <PendingParentWaitingView
         profile={store.profile}
@@ -1019,27 +1156,32 @@ export default function App() {
         getIdToken={() =>
           auth.currentUser ? auth.currentUser.getIdToken() : Promise.resolve(null)
         }
-        onOtpTokenIssued={(token) => updateParentOtpToken(token)}
-        onParentOtpApproved={({ parentVerificationId, verifiedAt }) => {
+        onParentApproved={() => {
           void updateProfile({
             parentVerificationStatus: 'approved',
-            accountStatus: 'active',
+            accountStatus: 'aktiv',
+            parentEmail: '',
             minorSafetyMode: true,
+            ghostMode: true,
             gamingMode: false,
             gamingModeOnboardingDone: true,
-            parentVerificationId,
-            verifiedAt,
+            allowStrangersDM: false,
+            termsVersion: '2026.1',
+            verifiedAt: Date.now(),
           }).catch(() => {});
-          updateParentOtpToken(null);
           notify('Eltern-Bestätigung erfolgreich! Dein Chat-Zugang ist jetzt freigeschaltet.');
         }}
+        onUpdateParentEmail={async (newEmail) => {
+          await updateProfile({ parentEmail: newEmail });
+        }}
+        onDeleteAccount={handleDeletePendingAccount}
         onSignOut={handleSignOut}
       />
     );
   }
 
   const openDiscordHub = () => {
-    if (store.profile.ageGroup === 'under_16') {
+    if (isMinorAccount) {
       notify('Der Discord & Gaming-Hub steht erst ab 16 Jahren zur Verfügung.');
       return;
     }
@@ -1050,7 +1192,7 @@ export default function App() {
     setDiscordHubOpen(true);
   };
 
-  if (discordHubOpen && store.profile.ageGroup !== 'under_16') {
+  if (discordHubOpen && !isMinorAccount) {
     return (
       <>
         <DiscordHubView
@@ -1233,7 +1375,7 @@ export default function App() {
                 <Lock className="w-4 h-4 text-[#FBBF24]" />
                 <span>Geheim-Chats</span>
               </button>
-              {store.profile.ageGroup !== 'under_16' && store.profile.gamingMode && (
+              {!isMinorAccount && store.profile.gamingMode && (
                 <button
                   type="button"
                   onClick={openDiscordHub}
@@ -1415,7 +1557,7 @@ export default function App() {
       {store.profile.onboarded &&
         !awaitingEmailVerification &&
         firebaseUser &&
-        store.profile.ageGroup !== 'under_16' &&
+        !isMinorAccount &&
         !store.profile.gamingModeOnboardingDone && (
           <GamingOnboardingModal
             onConfirm={(enableGamingMode) => {

@@ -150,3 +150,9 @@ export function maskEmailAddress(email: string): string {
   const domain = clean.slice(atIndex + 1);
   return `${local[0]}***${local.length > 2 ? local[local.length - 1] : ''}@${domain}`;
 }
+
+export function isValidEmailAddress(email: string): boolean {
+  const clean = email.trim().toLowerCase();
+  if (!clean || clean.length > 120) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) && !isDisposableEmail(clean);
+}

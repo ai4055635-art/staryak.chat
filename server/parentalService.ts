@@ -7,6 +7,7 @@ import {
   calculateExactAge,
   isDisposableEmail,
 } from '../src/utils/ageAndEmail';
+import { getAppUrl } from './oauthHelpers';
 
 export interface ApiRequestLike {
   method?: string;
@@ -578,5 +579,331 @@ export async function handleVerifyParentalOtp(
     accountStatus: 'active',
     parentVerificationId: verificationId,
     verifiedAt,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 7-DAY PARENTAL CONSENT LINK SERVICE (13-15 Jahre)
+// ---------------------------------------------------------------------------
+
+export interface ParentConsentTokenRecord {
+  token: string;
+  userId: string;
+  childName: string;
+  childUsername: string;
+  parentEmail: string;
+  createdAt: number;
+  expiresAt: number;
+  used: boolean;
+  decision?: 'approved' | 'rejected';
+  decidedAt?: number;
+}
+
+const PARENT_LINK_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 Tage
+const TOKEN_STORE_PATH = '/tmp/staryak_parent_tokens.json';
+
+function loadParentTokens(): Map<string, ParentConsentTokenRecord> {
+  const map = new Map<string, ParentConsentTokenRecord>();
+  try {
+    if (fs.existsSync(TOKEN_STORE_PATH)) {
+      const raw = fs.readFileSync(TOKEN_STORE_PATH, 'utf8');
+      const list = JSON.parse(raw) as ParentConsentTokenRecord[];
+      if (Array.isArray(list)) {
+        for (const item of list) {
+          if (item?.token) map.set(item.token, item);
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return map;
+}
+
+const parentTokensMap = loadParentTokens();
+
+function persistParentTokens(): void {
+  try {
+    const list = Array.from(parentTokensMap.values());
+    fs.writeFileSync(TOKEN_STORE_PATH, JSON.stringify(list, null, 2), 'utf8');
+  } catch {
+    // ignore
+  }
+}
+
+export function generateConsentToken(): string {
+  // Mindestens 32 Zeichen (64 hex characters)
+  return crypto.randomBytes(32).toString('hex');
+}
+
+function buildParentConsentLinkHtml(params: {
+  childName: string;
+  confirmationUrl: string;
+}): string {
+  const safeName = escapeHtml(params.childName);
+  const safeUrl = escapeHtml(params.confirmationUrl);
+  return `
+    <div style="font-family: system-ui, -apple-system, sans-serif; background:#0B0E17; color:#F8FAFC; padding:32px; border-radius:16px; max-width:600px; margin:0 auto;">
+      <h2 style="margin:0 0 12px; color:#FFFFFF;">Eltern-Bestätigung für StarYak Chat</h2>
+      <p style="line-height:1.6; color:#CBD5E1;">
+        Guten Tag,<br><br>
+        Ihr Kind <strong>${safeName}</strong> möchte sich bei <strong>StarYak Chat</strong> (www.staryak.chat) registrieren und hat angegeben, zwischen 13 und 15 Jahre alt zu sein.
+      </p>
+      <p style="line-height:1.6; color:#CBD5E1;">
+        Zum Schutz von Jugendlichen verlangt das Gesetz (DSGVO / Jugendschutz) für Personen unter 16 Jahren das Einverständnis der Eltern bzw. Erziehungsberechtigten.
+      </p>
+      <div style="margin:20px 0; padding:16px; background:#131726; border-left:4px solid #6366F1; border-radius:8px;">
+        <p style="margin:0 0 6px; font-weight:600; color:#FFFFFF;">Automatisch aktivierte Schutzmaßnahmen für Ihr Kind:</p>
+        <ul style="margin:0; padding-left:20px; color:#94A3B8; font-size:14px; line-height:1.6;">
+          <li>Profil privat (nur bestätigte Kontakte können das Profil sehen)</li>
+          <li>Keine Direktnachrichten von Unbekannten</li>
+          <li>Gaming-Modus gesperrt (erst ab 16 Jahren)</li>
+          <li>Sichtbare Meldefunktion in jedem Chat</li>
+        </ul>
+      </div>
+      <p style="line-height:1.6; color:#CBD5E1;">
+        Bitte öffnen Sie den folgenden Link, um der Registrierung zuzustimmen oder sie abzulehnen:
+      </p>
+      <div style="margin:28px 0; text-align:center;">
+        <a href="${safeUrl}" style="background:linear-gradient(135deg, #6366F1, #A855F7); color:#FFFFFF; text-decoration:none; padding:14px 28px; border-radius:9999px; font-weight:600; font-size:15px; display:inline-block;">
+          Entscheidung treffen (Zustimmen / Ablehnen)
+        </a>
+      </div>
+      <p style="font-size:12px; color:#94A3B8; line-height:1.5;">
+        Dieser Link ist <strong>7 Tage gültig</strong> und kann nur einmal verwendet werden. Ohne Ihre Zustimmung wird das Konto nach 7 Tagen automatisch und vollständig gelöscht. Sobald eine Entscheidung getroffen wurde, wird Ihre E-Mail-Adresse sofort datensparsam aus dem System entfernt.
+      </p>
+      <hr style="border:none; border-top:1px solid #1E293B; margin:24px 0;" />
+      <p style="font-size:11px; color:#64748B;">
+        StarYak Studios Entwicklungen · www.staryak.chat · no-reply@staryak.chat
+      </p>
+    </div>
+  `;
+}
+
+// 3. POST /api/parental/send-link
+export async function handleSendParentConsentLink(
+  req: ApiRequestLike,
+  res: ApiResponseLike
+): Promise<void> {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  const caller = await verifyBearerFirebaseToken(req);
+  if (!caller) {
+    res.status(401).json({ error: 'Authentifizierung erforderlich.' });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    childUsername?: string;
+    childName?: string;
+    parentEmail?: string;
+  };
+
+  const parentEmail = String(body.parentEmail || '').trim().toLowerCase();
+  const childUsername = String(body.childUsername || caller.email || 'user').trim().toLowerCase();
+  const childName = String(body.childName || childUsername).trim();
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(parentEmail)) {
+    res.status(400).json({ error: 'Ungültige Eltern-E-Mail-Adresse.' });
+    return;
+  }
+  if (caller.email && parentEmail === caller.email.toLowerCase()) {
+    res.status(400).json({ error: 'Eltern-E-Mail darf nicht mit eigener E-Mail identisch sein.' });
+    return;
+  }
+  if (isDisposableEmail(parentEmail)) {
+    res.status(400).json({ error: 'Wegwerf-E-Mails sind nicht zulässig.' });
+    return;
+  }
+
+  const token = generateConsentToken();
+  const now = Date.now();
+  const expiresAt = now + PARENT_LINK_TTL_MS;
+
+  const record: ParentConsentTokenRecord = {
+    token,
+    userId: caller.uid,
+    childName,
+    childUsername,
+    parentEmail,
+    createdAt: now,
+    expiresAt,
+    used: false,
+  };
+
+  parentTokensMap.set(token, record);
+  persistParentTokens();
+
+  const baseUrl = getAppUrl(req as any);
+  const confirmationUrl = `${baseUrl}/eltern-bestaetigung?token=${encodeURIComponent(token)}`;
+
+  const emailRes = await sendResendEmail({
+    to: parentEmail,
+    subject: `StarYak Chat: Zustimmung zur Registrierung für ${childName}`,
+    html: buildParentConsentLinkHtml({ childName, confirmationUrl }),
+    text: `Eltern-Zustimmung für StarYak Chat (${childName}): Bitte öffnen Sie den Bestätigungslink innerhalb von 7 Tagen: ${confirmationUrl}`,
+  });
+
+  res.status(200).json({
+    sent: true,
+    token,
+    expiresAt,
+    confirmationUrl,
+    emailId: emailRes.id,
+  });
+}
+
+// 4. GET /api/parental/token-info?token=...
+export async function handleGetParentTokenInfo(
+  req: ApiRequestLike,
+  res: ApiResponseLike
+): Promise<void> {
+  const token = String(req.query?.['token'] || '').trim();
+  if (!token) {
+    res.status(400).json({ valid: false, error: 'Kein Bestätigungstoken übermittelt.' });
+    return;
+  }
+
+  const record = parentTokensMap.get(token);
+  if (!record) {
+    res.status(404).json({ valid: false, error: 'Ungültiger oder abgelaufener Bestätigungslink.' });
+    return;
+  }
+
+  if (Date.now() > record.expiresAt) {
+    res.status(410).json({
+      valid: false,
+      expired: true,
+      error: 'Dieser Bestätigungslink ist nach 7 Tagen abgelaufen. Das unbestätigte Konto wurde gelöscht.',
+    });
+    return;
+  }
+
+  if (record.used) {
+    res.status(409).json({
+      valid: false,
+      used: true,
+      decision: record.decision,
+      error: 'Über diesen Bestätigungslink wurde bereits entschieden.',
+    });
+    return;
+  }
+
+  // Returns ONLY child display name, as required by the spec
+  res.status(200).json({
+    valid: true,
+    childName: record.childName,
+    expiresAt: record.expiresAt,
+  });
+}
+
+// 5. POST /api/parental/respond-link
+export async function handleRespondParentToken(
+  req: ApiRequestLike,
+  res: ApiResponseLike
+): Promise<void> {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    token?: string;
+    decision?: 'approved' | 'rejected';
+  };
+
+  const token = String(body.token || '').trim();
+  const decision = body.decision;
+
+  if (!token || (decision !== 'approved' && decision !== 'rejected')) {
+    res.status(400).json({ error: 'Ungültige Anfrage (token und decision: approved|rejected erforderlich).' });
+    return;
+  }
+
+  const record = parentTokensMap.get(token);
+  if (!record) {
+    res.status(404).json({ error: 'Bestätigungslink nicht gefunden oder abgelaufen.' });
+    return;
+  }
+
+  if (Date.now() > record.expiresAt) {
+    res.status(410).json({ error: 'Der Bestätigungslink ist nach 7 Tagen abgelaufen.' });
+    return;
+  }
+
+  if (record.used) {
+    res.status(409).json({ error: 'Über diesen Bestätigungslink wurde bereits entschieden.' });
+    return;
+  }
+
+  record.used = true;
+  record.decision = decision;
+  record.decidedAt = Date.now();
+  // Clear parent email address immediately upon decision
+  record.parentEmail = '';
+
+  parentTokensMap.set(token, record);
+  persistParentTokens();
+
+  res.status(200).json({
+    ok: true,
+    decision,
+    childName: record.childName,
+    termsVersion: '2026.1',
+    verifiedAt: record.decidedAt,
+  });
+}
+
+// 6. GET /api/parental/check-status (authenticated child caller)
+export async function handleCheckConsentStatus(
+  req: ApiRequestLike,
+  res: ApiResponseLike
+): Promise<void> {
+  const caller = await verifyBearerFirebaseToken(req);
+  if (!caller) {
+    res.status(401).json({ error: 'Authentifizierung erforderlich.' });
+    return;
+  }
+
+  let latest: ParentConsentTokenRecord | null = null;
+  for (const item of parentTokensMap.values()) {
+    if (item.userId === caller.uid) {
+      if (!latest || item.createdAt > latest.createdAt) {
+        latest = item;
+      }
+    }
+  }
+
+  if (!latest) {
+    res.json({ status: 'unknown' });
+    return;
+  }
+
+  if (Date.now() > latest.expiresAt && !latest.used) {
+    res.json({ status: 'expired_deleted' });
+    return;
+  }
+
+  if (latest.used) {
+    if (latest.decision === 'approved') {
+      res.json({
+        status: 'approved',
+        termsVersion: '2026.1',
+        verifiedAt: latest.decidedAt || Date.now(),
+      });
+      return;
+    }
+    if (latest.decision === 'rejected') {
+      res.json({ status: 'rejected' });
+      return;
+    }
+  }
+
+  res.json({
+    status: 'waiting_for_parent',
+    expiresAt: latest.expiresAt,
   });
 }

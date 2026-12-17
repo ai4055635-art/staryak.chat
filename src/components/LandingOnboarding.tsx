@@ -9,6 +9,7 @@ import {
   ArrowRight,
   ArrowLeft,
   Check,
+  ShieldAlert,
   ShieldCheck,
   Mail,
   AtSign,
@@ -116,7 +117,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
 
   const [name, setName] = useState(profile.name || '');
   const [secretPin, setSecretPin] = useState(profile.secretPin || '1234');
-  const [birthDate, setBirthDate] = useState(profile.birthDate || '');
+  const [birthYear, setBirthYear] = useState('');
   const [parentEmail, setParentEmail] = useState(profile.parentEmail || '');
   const [consentChecked, setConsentChecked] = useState(Boolean(profile.ageConfirmed16));
   const [selectedColor, setSelectedColor] = useState(profile.avatarColor || AVATAR_COLORS[0]);
@@ -126,17 +127,30 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
   const [showSupportSecurity, setShowSupportSecurity] = useState(false);
 
-  const todayISO = getBerlinTodayISO();
-  const computedAge = birthDate ? calculateExactAge(birthDate) : null;
-  const isUnder16 = computedAge !== null && computedAge < 16;
-  const prevIsUnder16Ref = useRef(isUnder16);
+  const CURRENT_YEAR = new Date().getFullYear();
+  const selectedYearNum = birthYear ? parseInt(birthYear, 10) : null;
+  const computedAge = selectedYearNum !== null ? CURRENT_YEAR - selectedYearNum : null;
+
+  const ageRange: 'unter13' | '13-15' | 'ab16' | null =
+    computedAge === null
+      ? null
+      : computedAge < 13
+      ? 'unter13'
+      : computedAge <= 15
+      ? '13-15'
+      : 'ab16';
+
+  const isUnter13 = ageRange === 'unter13';
+  const is13to15 = ageRange === '13-15';
+  const isAb16 = ageRange === 'ab16';
+  const prevAgeRangeRef = useRef(ageRange);
 
   useEffect(() => {
-    if (prevIsUnder16Ref.current !== isUnder16) {
-      prevIsUnder16Ref.current = isUnder16;
+    if (prevAgeRangeRef.current !== ageRange) {
+      prevAgeRangeRef.current = ageRange;
       setConsentChecked(false);
     }
-  }, [isUnder16]);
+  }, [ageRange]);
 
   useEffect(() => {
     if (awaitingEmailVerification) {
@@ -208,14 +222,18 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
       setError('Bitte wähle ein Passwort mit mindestens 6 Zeichen.');
       return;
     }
-    if (!birthDate || computedAge === null) {
-      setError('Bitte gib dein vollständiges Geburtsdatum an.');
+    if (!birthYear || computedAge === null || !ageRange) {
+      setError('Bitte wähle dein Geburtsjahr aus.');
       return;
     }
-    if (computedAge < 16) {
+    if (isUnter13) {
+      setError('Du musst mindestens 13 Jahre alt sein, um StarYak Chat zu nutzen.');
+      return;
+    }
+    if (is13to15) {
       const cleanParentEmail = parentEmail.trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanParentEmail)) {
-        setError('Für Nutzer unter 16 Jahren ist die gültige E-Mail-Adresse eines Elternteils erforderlich.');
+        setError('Für Jugendliche von 13 bis 15 Jahren ist eine gültige E-Mail-Adresse eines Elternteils erforderlich.');
         return;
       }
       if (cleanParentEmail === trimmedEmail) {
@@ -229,9 +247,9 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
     }
     if (!consentChecked) {
       setError(
-        computedAge < 16
-          ? 'Bitte setze den Haken für die Zustimmung der Eltern bzw. Erziehungsberechtigten.'
-          : 'Bitte setze den Haken, dass du mindestens 16 Jahre alt bist.'
+        is13to15
+          ? 'Bitte akzeptiere die AGB und Datenschutzerklärung.'
+          : 'Bitte bestätige, dass du mindestens 16 Jahre alt bist und die AGB und Datenschutzerklärung akzeptierst.'
       );
       return;
     }
@@ -254,14 +272,19 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
   const handleStep2CreateAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting || authLoading) return;
-    if (!birthDate || computedAge === null) {
-      setError('Bitte gib zuerst in Schritt 1 dein vollständiges Geburtsdatum an.');
+    if (!birthYear || computedAge === null || !ageRange) {
+      setError('Bitte wähle zuerst in Schritt 1 dein Geburtsjahr aus.');
+      setStep(1);
+      return;
+    }
+    if (isUnter13) {
+      setError('Du musst mindestens 13 Jahre alt sein, um StarYak Chat zu nutzen.');
       setStep(1);
       return;
     }
     const cleanChildEmail = email.trim().toLowerCase();
     const cleanParentEmail = parentEmail.trim().toLowerCase();
-    if (computedAge < 16) {
+    if (is13to15) {
       if (
         !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanParentEmail) ||
         cleanParentEmail === cleanChildEmail ||
@@ -287,7 +310,8 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
     setError('');
     setVerificationStatus('');
     try {
-      const ageGroup: AgeGroup = computedAge < 16 ? 'under_16' : 'adult_16_plus';
+      // User requirement: "Speichere nur den Altersbereich, nicht das Geburtsjahr: 'unter13', '13-15' oder 'ab16'."
+      const ageGroup: AgeGroup = is13to15 ? '13-15' : 'ab16';
       const res = await onPasswordRegister({
         email: cleanChildEmail,
         username: normalizeUsername(username),
@@ -296,10 +320,10 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
         avatarColor: selectedColor,
         avatarEmoji: selectedEmoji || undefined,
         secretPin: cleanedPin,
-        birthDate,
+        birthDate: '', // Do NOT save birth year or birth date
         ageGroup,
-        parentEmail: ageGroup === 'under_16' ? cleanParentEmail : undefined,
-        ageConfirmed16: computedAge >= 16,
+        parentEmail: is13to15 ? cleanParentEmail : undefined,
+        ageConfirmed16: isAb16,
       });
       if (res.error) {
         setError(res.error);
@@ -309,12 +333,12 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
         ? `Wir haben eine Bestätigungs-E-Mail an ${cleanChildEmail} gesendet.`
         : 'Konto erstellt! Du kannst die Bestätigungs-E-Mail hier jederzeit erneut senden.';
       const parentNote =
-        ageGroup === 'under_16'
+        is13to15
           ? res.parentInviteSent
-            ? ` Zusätzlich haben wir einen 6-stelligen Bestätigungscode an ${cleanParentEmail} gesendet.`
-            : ` Hinweis zum 6-stelligen Eltern-Code: ${
+            ? ` Zusätzlich haben wir einen Bestätigungslink an deine Eltern (${cleanParentEmail}) gesendet.`
+            : ` Hinweis zur Eltern-Bestätigung: ${
                 res.parentInviteError ||
-                'Du kannst den 6-stelligen Code im nächsten Schritt anfordern.'
+                'Wir haben deine Eltern über die Registrierung informiert.'
               }`
           : '';
       setVerificationStatus(`${mailNote}${parentNote}`);
@@ -690,36 +714,60 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
 
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                    Geburtsdatum
+                    Geburtsjahr (Pflichtfeld)
                   </label>
-                  <input
-                    type="date"
-                    value={birthDate}
-                    min="1900-01-01"
-                    max={todayISO}
-                    onChange={(e) => setBirthDate(e.target.value)}
-                    className="w-full px-4 py-3 rounded-xl bg-[#0B0E17] border border-white/12 text-white focus:outline-none focus:border-[#8B9BFF] text-sm"
+                  <select
+                    value={birthYear}
+                    onChange={(e) => {
+                      setBirthYear(e.target.value);
+                      setError('');
+                    }}
+                    className="w-full px-4 py-3 rounded-xl bg-[#0B0E17] border border-white/12 text-white focus:outline-none focus:border-[#8B9BFF] text-sm cursor-pointer"
                     required
-                  />
-                  {computedAge !== null && (
-                    <p className="mt-1.5 text-[11px] text-slate-400">
-                      Berechnetes Alter:{' '}
-                      <strong className={isUnder16 ? 'text-[#FBBF24]' : 'text-emerald-300'}>
-                        {computedAge} Jahre
-                      </strong>{' '}
-                      {isUnder16
-                        ? '(Unter 16 – Eltern-Bestätigung per 6-stelligem Code erforderlich)'
-                        : '(Ab 16 – direkter Zugang nach Registrierung)'}
+                  >
+                    <option value="" disabled className="bg-[#131726] text-slate-400">
+                      Bitte Geburtsjahr auswählen…
+                    </option>
+                    {Array.from({ length: 105 }, (_, i) => CURRENT_YEAR - i).map((yr) => (
+                      <option key={yr} value={String(yr)} className="bg-[#131726] text-white">
+                        {yr}
+                      </option>
+                    ))}
+                  </select>
+
+                  {isUnter13 && (
+                    <div className="mt-2.5 p-3.5 rounded-2xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs flex items-start gap-2.5">
+                      <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <p className="font-semibold text-rose-100">
+                          Du musst mindestens 13 Jahre alt sein, um StarYak Chat zu nutzen.
+                        </p>
+                        <p className="text-[11px] text-rose-300/90">
+                          Eine Registrierung ist leider nicht möglich. Es werden keine Daten gespeichert.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {is13to15 && (
+                    <p className="mt-1.5 text-[11px] text-[#FBBF24]">
+                      Altersbereich 13–15 Jahre: Zusätzliche Bestätigung durch deine Eltern erforderlich.
+                    </p>
+                  )}
+
+                  {isAb16 && (
+                    <p className="mt-1.5 text-[11px] text-emerald-400">
+                      Altersbereich ab 16 Jahre: Direkter Zugang nach Registrierung.
                     </p>
                   )}
                 </div>
 
-                {isUnder16 && (
+                {is13to15 && (
                   <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-[#FBBF24]/30 space-y-2.5">
                     <p className="text-[11px] text-amber-100 leading-relaxed">
-                      <strong className="text-[#FBBF24]">Jugendschutz (unter 16):</strong>{' '}
-                      Bitte gib die E-Mail-Adresse eines Elternteils bzw. Erziehungsberechtigten
-                      an. Wir senden dorthin einen <strong>6-stelligen Bestätigungscode</strong>.
+                      <strong className="text-[#FBBF24]">Jugendschutz (13 bis 15 Jahre):</strong>{' '}
+                      Bitte gib die E-Mail-Adresse eines Elternteils an. Wir senden einen Bestätigungslink
+                      (7 Tage gültig). Nach der Entscheidung wird die E-Mail-Adresse der Eltern datenschutzkonform gelöscht.
                     </p>
                     <div>
                       <label className="block text-xs font-medium text-slate-200 mb-1">
@@ -737,26 +785,41 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
                   </div>
                 )}
 
-                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#0B0E17] border border-white/10 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={consentChecked}
-                    onChange={(e) => setConsentChecked(e.target.checked)}
-                    required
-                    className="mt-0.5 h-4 w-4 rounded border-white/25 bg-[#131726] text-[#6366F1] focus:ring-[#8B9BFF] cursor-pointer shrink-0"
-                  />
-                  <span className="text-xs text-slate-200 leading-snug">
-                    {isUnder16
-                      ? 'Mein Elternteil / Erziehungsberechtigter stimmt der Registrierung zu und bestätigt diese per 6-stelligem Code an die Eltern-E-Mail.'
-                      : 'Ich bestätige, dass ich mindestens 16 Jahre alt bin und meine Altersangabe korrekt ist.'}
-                  </span>
-                </label>
+                {isAb16 && (
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#0B0E17] border border-white/10 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={consentChecked}
+                      onChange={(e) => setConsentChecked(e.target.checked)}
+                      required
+                      className="mt-0.5 h-4 w-4 rounded border-white/25 bg-[#131726] text-[#6366F1] focus:ring-[#8B9BFF] cursor-pointer shrink-0"
+                    />
+                    <span className="text-xs text-slate-200 leading-snug">
+                      Ich bin mindestens 16 Jahre alt und akzeptiere AGB und Datenschutzerklärung.
+                    </span>
+                  </label>
+                )}
+
+                {is13to15 && (
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#0B0E17] border border-white/10 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={consentChecked}
+                      onChange={(e) => setConsentChecked(e.target.checked)}
+                      required
+                      className="mt-0.5 h-4 w-4 rounded border-white/25 bg-[#131726] text-[#6366F1] focus:ring-[#8B9BFF] cursor-pointer shrink-0"
+                    />
+                    <span className="text-xs text-slate-200 leading-snug">
+                      Ich akzeptiere die AGB und Datenschutzerklärung und bestätige, dass meine Eltern der Registrierung zustimmen.
+                    </span>
+                  </label>
+                )}
 
                 {error && <p className="text-xs text-rose-400 leading-relaxed">{error}</p>}
 
                 <button
                   type="submit"
-                  disabled={submitting || !birthDate || computedAge === null || !consentChecked}
+                  disabled={submitting || !birthYear || isUnter13 || !consentChecked}
                   className="w-full min-h-[48px] rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-sm hover:brightness-110 transition-all flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <span>{submitting ? 'Wird geprüft…' : 'Weiter'}</span>
@@ -926,7 +989,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
                     className="text-xs text-slate-300 hover:text-white inline-flex items-center gap-1 cursor-pointer"
                   >
                     <span>
-                      {isUnder16 || profile.ageGroup === 'under_16'
+                      {is13to15 || profile.ageGroup === '13-15' || profile.ageGroup === 'under_16'
                         ? 'Weiter zur Eltern-Bestätigung'
                         : 'Später bestätigen & loschatten'}
                     </span>
