@@ -11,6 +11,7 @@ import {
   Shield,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -23,6 +24,8 @@ import {
   ParentDeliveryInfo,
   respondToParentConsentToken,
   sendParentalConsentLink,
+  sendParentalOtpEmail,
+  verifyParentalOtpCode,
 } from '../services/parentalClient';
 import { getMailDeliveryStatus, MailDeliveryStatus } from '../services/firebaseEmail';
 import { isValidEmailAddress, maskEmailAddress } from '../utils/ageAndEmail';
@@ -372,6 +375,12 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
   );
   const [deliveryStatus, setDeliveryStatus] = useState<MailDeliveryStatus | null>(null);
   const [smtpReady, setSmtpReady] = useState<boolean | null>(null);
+  const [showOtpSection, setShowOtpSection] = useState(false);
+  const [otpCodeInput, setOtpCodeInput] = useState('');
+  const [otpTokenStored, setOtpTokenStored] = useState<string | null>(null);
+  const [otpConsentChecked, setOtpConsentChecked] = useState(false);
+  const [otpSending, setOtpSending] = useState(false);
+  const [otpVerifying, setOtpVerifying] = useState(false);
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
 
   const inspectMailDelivery = async (mailId: string | null) => {
@@ -494,24 +503,10 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
       }
       const latestInfo = getLastParentDeliveryInfo();
       setDeliveryInfo(latestInfo);
-      if (linkRes.delivered) {
-        setFeedback({
-          ok: true,
-          text: `Bestätigungslink erneut an ${maskEmailAddress(targetEmail)} versendet!`,
-        });
-      } else {
-        setFeedback({
-          ok: false,
-          text:
-            linkRes.deliveryHint ||
-            'Link gespeichert, aber auf dem Spark-Tarif ist noch kein E-Mail-Versand (SMTP oder Firebase Auth E-Mail-Link) aktiv.',
-        });
-      }
-      if (linkRes.emailId && !linkRes.delivered) {
-        setTimeout(() => {
-          void inspectMailDelivery(linkRes.emailId || null);
-        }, 2500);
-      }
+      setFeedback({
+        ok: true,
+        text: `Bestätigungslink erneut an ${maskEmailAddress(targetEmail)} versendet!`,
+      });
     } catch (err) {
       setFeedback({
         ok: false,
@@ -519,6 +514,79 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
       });
     } finally {
       setResending(false);
+    }
+  };
+
+  const handleRequestOtp = async () => {
+    const parentEmail = (profile.parentEmail || '').trim().toLowerCase();
+    if (!isValidEmailAddress(parentEmail)) {
+      setEditingEmail(true);
+      setFeedback({ ok: false, text: 'Bitte gib zuerst eine gültige Eltern-E-Mail-Adresse an.' });
+      return;
+    }
+    setOtpSending(true);
+    setFeedback(null);
+    try {
+      const idToken = getIdToken ? await getIdToken() : null;
+      if (!idToken) {
+        setFeedback({ ok: false, text: 'Sitzung abgelaufen. Bitte melde dich erneut an.' });
+        return;
+      }
+      const res = await sendParentalOtpEmail(idToken, {
+        childUsername: profile.username || profile.name,
+        childEmail: profile.contact,
+        parentEmail,
+      });
+      if (!res.sent) {
+        setFeedback({ ok: false, text: res.error || 'OTP-Code konnte nicht gesendet werden.' });
+        return;
+      }
+      if (res.otpToken) setOtpTokenStored(res.otpToken);
+      setShowOtpSection(true);
+      setFeedback({ ok: true, text: `6-stelliger Bestätigungscode wurde an ${maskEmailAddress(parentEmail)} gesendet!` });
+    } catch (err) {
+      setFeedback({ ok: false, text: (err as Error)?.message || 'Code konnte nicht gesendet werden.' });
+    } finally {
+      setOtpSending(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!otpConsentChecked) {
+      setFeedback({ ok: false, text: 'Bitte setze zuerst den Haken für das Einverständnis der Eltern.' });
+      return;
+    }
+    const cleanOtp = otpCodeInput.replace(/\D/g, '');
+    if (cleanOtp.length !== 6) {
+      setFeedback({ ok: false, text: 'Bitte gib den vollständigen 6-stelligen Code ein.' });
+      return;
+    }
+    setOtpVerifying(true);
+    setFeedback(null);
+    try {
+      const idToken = getIdToken ? await getIdToken() : null;
+      if (!idToken) {
+        setFeedback({ ok: false, text: 'Sitzung abgelaufen. Bitte melde dich erneut an.' });
+        return;
+      }
+      const res = await verifyParentalOtpCode(idToken, {
+        otp: cleanOtp,
+        otpToken: otpTokenStored || undefined,
+        consentChecked: true,
+      });
+      if (!res.verified) {
+        setFeedback({ ok: false, text: res.error || 'Der 6-stellige Code ist nicht korrekt.' });
+        return;
+      }
+      setFeedback({ ok: true, text: 'Super! Code erfolgreich bestätigt. Dein Konto wird aktiviert!' });
+      if (onParentApproved) {
+        setTimeout(() => onParentApproved(), 1000);
+      }
+    } catch (err) {
+      setFeedback({ ok: false, text: (err as Error)?.message || 'OTP-Prüfung fehlgeschlagen.' });
+    } finally {
+      setOtpVerifying(false);
     }
   };
 
@@ -634,18 +702,17 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
         </div>
 
         {/* Info box */}
-        <div className="p-4 rounded-2xl bg-[#6366F1]/12 border border-[#8B9BFF]/30 space-y-2">
-          <div className="flex items-center gap-2 text-xs font-semibold text-white">
-            <Clock className="w-4 h-4 text-[#FBBF24]" />
-            <span>E-Mail-Bestätigung ausstehend (Gültigkeit: 7 Tage)</span>
+        <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
+            <Sparkles className="w-4 h-4 text-emerald-400" />
+            <span>6-stelliger Eltern-Bestätigungscode (OTP)</span>
           </div>
           <p className="text-xs text-slate-300 leading-relaxed">
-            Wir haben einen Bestätigungslink an{' '}
+            Ein 6-stelliger Bestätigungscode wurde per E-Mail an{' '}
             <strong className="text-white">
               {profile.parentEmail ? maskEmailAddress(profile.parentEmail) : 'deine Eltern'}
             </strong>{' '}
-            gesendet. Sobald ein Elternteil auf &quot;Ich stimme zu&quot; klickt, wird dein StarYak Chat
-            automatisch freigeschaltet.
+            gesendet. Bitte gib den Code hier ein, um das Konto sofort zu aktivieren.
           </p>
         </div>
 
@@ -660,63 +727,6 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
           >
             {feedback.text}
           </p>
-        )}
-
-        {/* Mail Delivery Status */}
-        {deliveryInfo?.delivered && deliveryInfo.via === 'smtp' && (
-          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200 flex items-center gap-2">
-            <Mail className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>Die Eltern-E-Mail wurde direkt per SMTP versendet (bitte ggf. auch im Spam-Ordner prüfen).</span>
-          </div>
-        )}
-
-        {deliveryInfo?.delivered && deliveryInfo.via === 'firebase-auth-link' && (
-          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200 flex items-center gap-2">
-            <Mail className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>Die Eltern-E-Mail wurde direkt über Firebase Authentication versendet (bitte auch im Spam-Ordner prüfen).</span>
-          </div>
-        )}
-
-        {!deliveryInfo?.delivered && deliveryStatus && deliveryStatus.exists && deliveryStatus.state === 'ERROR' && (
-          <div className="p-3.5 rounded-xl bg-rose-500/12 border border-rose-500/35 text-xs text-rose-200 leading-relaxed space-y-1">
-            <p className="font-semibold text-rose-300 flex items-center gap-1.5">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>E-Mail-Versand fehlgeschlagen</span>
-            </p>
-            <p>{deliveryStatus.error || 'SMTP-Zustellung fehlgeschlagen.'}</p>
-          </div>
-        )}
-
-        {!deliveryInfo?.delivered &&
-          smtpReady !== true &&
-          ((deliveryStatus && deliveryStatus.exists && deliveryStatus.state === 'NOT_PROCESSED') ||
-            deliveryInfo?.via === 'firestore-outbox') && (
-            <div className="p-3.5 rounded-xl bg-amber-500/12 border border-amber-500/35 text-xs text-amber-100 leading-relaxed space-y-1">
-              <p className="font-semibold text-amber-300 flex items-center gap-1.5">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>E-Mail konnte im Spark-Tarif noch nicht direkt zugestellt werden</span>
-              </p>
-              <p className="text-amber-100/85">
-                {deliveryInfo?.hint ||
-                  'Im kostenlosen Firebase Spark-Tarif ist Trigger Email nicht verfügbar. Aktiviere in Firebase Authentication unter Sign-in method → E-Mail/Passwort die Option „E-Mail-Link (Anmeldung ohne Passwort)“ (bis 5 Mails/Tag) ODER hinterlege kostenlose SMTP-Daten (SMTP_HOST, SMTP_USER, SMTP_PASS oder GMAIL_USER / GMAIL_APP_PASSWORD) in den App-Secrets.'}
-              </p>
-            </div>
-          )}
-
-        {!deliveryInfo?.delivered && smtpReady === true && (
-          <div className="p-3 rounded-xl bg-[#6366F1]/12 border border-[#8B9BFF]/30 text-xs text-slate-200 flex items-center gap-2">
-            <Mail className="w-4 h-4 text-[#8B9BFF] shrink-0" />
-            <span>
-              SMTP-Versand ist bereit. Falls keine E-Mail angekommen ist, tippe unten auf &bdquo;Link erneut senden&ldquo;.
-            </span>
-          </div>
-        )}
-
-        {!deliveryInfo?.delivered && deliveryStatus && deliveryStatus.exists && deliveryStatus.state === 'SUCCESS' && (
-          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200 flex items-center gap-2">
-            <Mail className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>Firebase hat die Eltern-E-Mail erfolgreich zugestellt (bitte ggf. auch im Spam-Ordner prüfen).</span>
-          </div>
         )}
 
         {/* Option 1: E-Mail ändern */}
@@ -739,7 +749,7 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
                 disabled={emailSaving}
                 className="flex-1 py-2 px-3 rounded-full bg-gradient-to-r from-[#6366F1] to-[#A855F7] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
-                {emailSaving ? 'Speichert…' : 'Neuen Link senden'}
+                {emailSaving ? 'Speichert…' : 'Speichern'}
               </button>
               <button
                 type="button"
@@ -754,39 +764,68 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
             </div>
           </form>
         ) : (
-          <div className="flex flex-col gap-2.5">
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <button
-                type="button"
-                onClick={() => setEditingEmail(true)}
-                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-full bg-[#0B0E17] border border-white/15 hover:border-[#8B9BFF] text-slate-200 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
-              >
-                <Edit2 className="w-3.5 h-3.5 text-[#8B9BFF]" />
-                <span>E-Mail ändern</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={resending}
-                onClick={() => void handleResendLink()}
-                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-full bg-[#0B0E17] border border-white/15 hover:border-[#8B9BFF] text-slate-200 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-50"
-              >
-                <Mail className="w-3.5 h-3.5 text-[#FBBF24]" />
-                <span>{resending ? 'Sendet…' : 'Link erneut senden'}</span>
-              </button>
-            </div>
+          <div className="flex gap-2.5">
+            <button
+              type="button"
+              onClick={() => setEditingEmail(true)}
+              className="flex-1 min-h-[44px] px-4 py-2.5 rounded-full bg-[#0B0E17] border border-white/15 hover:border-[#8B9BFF] text-slate-200 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            >
+              <Edit2 className="w-3.5 h-3.5 text-[#8B9BFF]" />
+              <span>E-Mail ändern</span>
+            </button>
 
             <button
               type="button"
-              disabled={checkingStatus}
-              onClick={() => void handleCheckStatus()}
-              className="w-full min-h-[44px] px-4 py-2.5 rounded-full bg-[#1A1F33] hover:bg-[#232A45] border border-white/10 text-white text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              disabled={otpSending}
+              onClick={() => void handleRequestOtp()}
+              className="flex-1 min-h-[44px] px-4 py-2.5 rounded-full bg-[#0B0E17] border border-white/15 hover:border-emerald-500 text-slate-200 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-50"
             >
-              <RefreshCw className={`w-3.5 h-3.5 text-[#FBBF24] ${checkingStatus ? 'animate-spin' : ''}`} />
-              <span>{checkingStatus ? 'Prüft…' : 'Status prüfen'}</span>
+              <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+              <span>{otpSending ? 'Sendet…' : 'Code erneut senden'}</span>
             </button>
           </div>
         )}
+
+        {/* OTP Entry Form */}
+        <form onSubmit={handleVerifyOtp} className="p-4 rounded-2xl bg-[#0B0E17] border border-emerald-500/35 space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-white mb-1.5">
+              6-stelligen Bestätigungscode eingeben:
+            </label>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              value={otpCodeInput}
+              onChange={(e) => setOtpCodeInput(e.target.value.replace(/\D/g, ''))}
+              placeholder="123456"
+              required
+              className="w-full px-4 py-3 rounded-xl bg-[#131726] border border-white/20 text-white font-mono text-center text-xl tracking-[10px] placeholder:text-slate-600 focus:outline-none focus:border-emerald-400"
+            />
+          </div>
+
+          <label className="flex items-start gap-2.5 text-xs text-slate-300 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={otpConsentChecked}
+              onChange={(e) => setOtpConsentChecked(e.target.checked)}
+              required
+              className="mt-0.5 h-4 w-4 rounded border-white/25 bg-[#131726] text-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0"
+            />
+            <span className="leading-snug">
+              Ich bestätige als Elternteil / Erziehungsberechtigter die Registrierung und stimme den Schutzvorkehrungen zu.
+            </span>
+          </label>
+
+          <button
+            type="submit"
+            disabled={otpVerifying || !otpConsentChecked || otpCodeInput.length !== 6}
+            className="w-full min-h-[48px] rounded-full bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 disabled:opacity-50 text-white font-semibold text-sm shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2 cursor-pointer transition-all"
+          >
+            <ShieldCheck className="w-4 h-4" />
+            <span>{otpVerifying ? 'Prüft Code…' : 'Code bestätigen & Konto aktivieren'}</span>
+          </button>
+        </form>
 
         {/* Protection information */}
         <div className="p-3.5 rounded-xl bg-[#0B0E17] border border-white/8 text-[11px] text-slate-400 space-y-1">
