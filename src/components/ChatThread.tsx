@@ -1,0 +1,310 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, MessageCircle, Send, Loader2 } from 'lucide-react';
+import type { Channel, PublicProfile } from '../types';
+import type { Profile } from '../state/AuthContext';
+import { useMessages } from '../hooks/useMessages';
+import { useNetworkStatus } from '../hooks/useNetworkStatus';
+import { formatDayLabel, formatTime } from '../lib/format';
+import { Avatar } from './Avatar';
+import { ConnectionBadge, ConnectionBanner, EmptyState, ErrorState } from './StateViews';
+
+interface ChatThreadProps {
+  channel: Channel;
+  currentUserId: string;
+  ownProfile: Profile | null;
+  variant: 'web' | 'mobile';
+  onBack?: () => void;
+}
+
+export const ChatThread: React.FC<ChatThreadProps> = ({
+  channel,
+  currentUserId,
+  ownProfile,
+  variant,
+  onBack,
+}) => {
+  const { messages, profiles, loading, error, connection, reload, sendMessage } = useMessages(
+    channel.id,
+    true
+  );
+  const online = useNetworkStatus();
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const previousCountRef = useRef(0);
+
+  const scrollToBottom = (smooth = false) => {
+    const element = scrollRef.current;
+    if (!element) return;
+    element.scrollTo({ top: element.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+  };
+
+  useEffect(() => {
+    setDraft('');
+    setSendError(null);
+    previousCountRef.current = 0;
+  }, [channel.id]);
+
+  useEffect(() => {
+    if (loading) return;
+    const frame = window.requestAnimationFrame(() => scrollToBottom(false));
+    return () => window.cancelAnimationFrame(frame);
+  }, [loading, channel.id]);
+
+  useEffect(() => {
+    if (messages.length === 0) return;
+    if (messages.length !== previousCountRef.current) {
+      const isInitial = previousCountRef.current === 0;
+      previousCountRef.current = messages.length;
+      const last = messages[messages.length - 1];
+      const isMine = last?.sender_id === currentUserId;
+      window.requestAnimationFrame(() => scrollToBottom(!isInitial && isMine));
+    }
+  }, [messages, currentUserId]);
+
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    textarea.style.height = 'auto';
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 120)}px`;
+  }, [draft]);
+
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const onResize = () => {
+      window.setTimeout(() => scrollToBottom(false), 80);
+    };
+    viewport.addEventListener('resize', onResize);
+    return () => viewport.removeEventListener('resize', onResize);
+  }, []);
+
+  const ownPublicProfile = useMemo<PublicProfile | null>(() => {
+    if (!ownProfile) return null;
+    return {
+      id: ownProfile.id,
+      display_name: ownProfile.display_name,
+      avatar_url: ownProfile.avatar_url,
+      about: ownProfile.about,
+      last_seen_at: ownProfile.last_seen_at,
+    };
+  }, [ownProfile]);
+
+  const handleSend = async () => {
+    const text = draft.trim();
+    if (!text || sending) return;
+    if (!online) {
+      setSendError('Du bist offline. Bitte prüfe deine Internetverbindung und versuche es erneut.');
+      return;
+    }
+    setSending(true);
+    setSendError(null);
+    try {
+      await sendMessage(text, currentUserId, ownPublicProfile);
+      setDraft('');
+      window.requestAnimationFrame(() => scrollToBottom(true));
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : 'Nachricht konnte nicht gesendet werden.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      void handleSend();
+    }
+  };
+
+  const canSend = draft.trim().length > 0 && !sending && online;
+
+  const isMobile = variant === 'mobile';
+  const rootClass = isMobile
+    ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-night'
+    : 'sse-card flex h-full min-h-0 flex-col overflow-hidden';
+
+  return (
+    <section className={rootClass} aria-label={`Chat ${channel.name}`}>
+      <header
+        className={`flex shrink-0 items-center gap-2 border-b border-line px-3 pb-3 sm:px-5 ${
+          isMobile ? 'sy-tap' : 'py-3.5'
+        }`}
+        style={isMobile ? { paddingTop: 'calc(env(safe-area-inset-top) + 0.65rem)' } : undefined}
+      >
+        {onBack ? (
+          <button
+            type="button"
+            onClick={onBack}
+            className="sse-icon-btn sy-tap"
+            aria-label="Zurück zu Chats"
+          >
+            <ChevronLeft className="h-5 w-5" />
+          </button>
+        ) : null}
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-base font-extrabold text-snow sm:text-lg">
+            {channel.name}
+          </h2>
+          <p className="truncate text-xs text-mist">
+            {channel.description || 'Echtzeit-Chat über Supabase'}
+          </p>
+        </div>
+        <ConnectionBadge online={online} connection={connection} />
+      </header>
+
+      {!online || connection === 'reconnecting' ? (
+        <div className="shrink-0 px-3 pt-3 sm:px-5">
+          <ConnectionBanner online={online} connection={connection} onRetry={reload} />
+        </div>
+      ) : null}
+
+      <div
+        ref={scrollRef}
+        className="sse-scroll min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5"
+        aria-live="polite"
+        aria-busy={loading}
+      >
+        {loading ? (
+          <div className="flex flex-col gap-3">
+            {[0, 1, 2, 3, 4].map((item) => (
+              <div
+                key={item}
+                className={`flex ${item % 2 === 0 ? 'justify-start' : 'justify-end'}`}
+              >
+                <div
+                  className={`sse-skeleton h-14 rounded-2xl ${
+                    item % 2 === 0 ? 'w-3/5' : 'w-2/5'
+                  }`}
+                />
+              </div>
+            ))}
+          </div>
+        ) : error ? (
+          <ErrorState
+            title="Nachrichten konnten nicht geladen werden"
+            text={error}
+            onRetry={reload}
+          />
+        ) : messages.length === 0 ? (
+          <EmptyState
+            icon={MessageCircle}
+            title="Noch keine Nachrichten"
+            text={`Schreibe die erste Nachricht in „${channel.name}“.`}
+          />
+        ) : (
+          <div className="flex flex-col gap-2.5">
+            {messages.map((message, index) => {
+              const previous = messages[index - 1];
+              const dayLabel = formatDayLabel(message.created_at);
+              const previousDayLabel = previous ? formatDayLabel(previous.created_at) : null;
+              const showDay = !previous || dayLabel !== previousDayLabel;
+              const mine = message.sender_id === currentUserId;
+              const sender =
+                mine && ownPublicProfile ? ownPublicProfile : profiles[message.sender_id];
+              const senderName =
+                sender?.display_name?.trim() || (mine ? 'Ich' : 'Unbekanntes Mitglied');
+
+              return (
+                <React.Fragment key={message.id}>
+                  {showDay ? (
+                    <div className="my-1 flex items-center gap-3">
+                      <span className="h-px flex-1 bg-line" />
+                      <span className="rounded-full border border-line bg-night-2 px-2.5 py-0.5 text-[11px] font-semibold text-mist">
+                        {dayLabel}
+                      </span>
+                      <span className="h-px flex-1 bg-line" />
+                    </div>
+                  ) : null}
+                  <div className={`flex items-end gap-2.5 ${mine ? 'justify-end' : 'justify-start'}`}>
+                    {!mine ? (
+                      <Avatar
+                        name={senderName}
+                        src={sender?.avatar_url}
+                        size="sm"
+                        className="mb-0.5"
+                      />
+                    ) : null}
+                    <div
+                      className={`max-w-[84%] rounded-2xl px-3.5 py-2.5 sm:max-w-[72%] ${
+                        mine
+                          ? 'rounded-br-md bg-brand text-white shadow-[0_10px_30px_rgba(106,90,249,0.3)]'
+                          : 'rounded-bl-md border border-line bg-panel-2 text-snow'
+                      }`}
+                    >
+                      {!mine ? (
+                        <p className="mb-0.5 text-[11px] font-bold text-brand-soft">{senderName}</p>
+                      ) : null}
+                      <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">
+                        {message.body}
+                      </p>
+                      <p
+                        className={`mt-1 text-right text-[10px] tabular-nums ${
+                          mine ? 'text-white/75' : 'text-mist/80'
+                        }`}
+                      >
+                        {formatTime(message.created_at)}
+                      </p>
+                    </div>
+                  </div>
+                </React.Fragment>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <div
+        className="shrink-0 border-t border-line bg-panel/95 px-3 pt-3 sm:px-5"
+        style={
+          isMobile
+            ? { paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }
+            : { paddingBottom: '0.9rem' }
+        }
+      >
+        {sendError ? (
+          <div className="sse-alert sse-alert--error mb-2 text-xs" role="alert">
+            {sendError}
+          </div>
+        ) : null}
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleSend();
+          }}
+          className="flex items-end gap-2"
+        >
+          <textarea
+            ref={textareaRef}
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={handleKeyDown}
+            onFocus={() => window.setTimeout(() => scrollToBottom(false), 250)}
+            placeholder={`Nachricht an ${channel.name}…`}
+            rows={1}
+            maxLength={4000}
+            enterKeyHint="send"
+            aria-label="Nachricht schreiben"
+            className="sse-input max-h-[120px] min-h-[48px] flex-1 resize-none rounded-[1.5rem] py-3 leading-snug"
+          />
+          <button
+            type="submit"
+            disabled={!canSend}
+            className="sse-btn-primary sse-btn-square sy-tap"
+            aria-label="Nachricht senden"
+            title={online ? 'Nachricht senden' : 'Offline – Nachricht kann nicht gesendet werden'}
+          >
+            {sending ? (
+              <Loader2 className="h-5 w-5 animate-spin" />
+            ) : (
+              <Send className="h-5 w-5" />
+            )}
+          </button>
+        </form>
+      </div>
+    </section>
+  );
+};

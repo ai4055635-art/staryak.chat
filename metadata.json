@@ -1,6 +1,0 @@
-{
-  "name": "StarYak Chat",
-  "description": "Vertraut wie dein Messenger. Mit mehr Privatsphäre – und Extras, die deinen Alltag leichter machen.",
-  "requestFramePermissions": ["microphone"],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

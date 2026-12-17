@@ -3,40 +3,31 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>StarYak Chat – Vertraut, privat &amp; smart</title>
-    <meta name="description" content="Vertraut wie dein Messenger. Mit mehr Privatsphäre – und Extras, die deinen Alltag leichter machen." />
+    <title>StarYak Chat – Dunkler Messenger mit Violett-Akzent</title>
+    <meta
+      name="description"
+      content="StarYak Chat – moderner Messenger mit Echtzeit-Chats über Supabase und QR-Login zwischen Web und Android-App."
+    />
+    <meta name="theme-color" content="#06040d" />
+    <meta name="color-scheme" content="dark" />
     <meta property="og:title" content="StarYak Chat" />
-    <meta property="og:description" content="Vertraut wie dein Messenger. Mit mehr Privatsphäre – und Extras, die deinen Alltag leichter machen." />
+    <meta
+      property="og:description"
+      content="Dunkler Messenger mit Violett-Akzent, Echtzeit-Chats und QR-Login."
+    />
     <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://www.staryak.chat/" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#0B0E17" />
+    <link rel="canonical" href="https://www.staryak.chat/" />
     <link rel="icon" type="image/png" href="/favicon.png" />
-    <script>
-      (function () {
-        var host = window.location.hostname;
-        var isProdHost = host === 'staryak.chat' || host === 'www.staryak.chat';
-        var isTopWindow = window.self === window.top;
-        if (!isProdHost || !isTopWindow || !('serviceWorker' in navigator)) {
-          return;
-        }
-        window.OneSignalDeferred = window.OneSignalDeferred || [];
-        window.OneSignalDeferred.push(async function (OneSignal) {
-          try {
-            await OneSignal.init({
-              appId: '05a93e62-8c7f-4034-876c-518e1015a4b7',
-            });
-          } catch {
-            // Ignore push permission dismissal
-          }
-        });
-        var s = document.createElement('script');
-        s.src = 'https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js';
-        s.defer = true;
-        document.head.appendChild(s);
-      })();
-    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
   </head>
-  <body class="bg-[#0B0E17] text-slate-100 antialiased selection:bg-[#6366F1]/40 selection:text-white">
+  <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -1,0 +1,365 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Loader2,
+  LogOut,
+  QrCode,
+  Save,
+  ScanLine,
+  ShieldCheck,
+} from 'lucide-react';
+import { useAuth } from '../state/AuthContext';
+import { MOBILE_ROUTE, OPERATOR_URL, SITE_URL, supabase } from '../lib/supabase';
+import { mapDataError } from '../lib/errors';
+import { formatDate } from '../lib/format';
+import { encryptSessionTokens, parseQrLoginContent } from '../lib/qrCrypto';
+import { Avatar } from './Avatar';
+import { QrLoginPanel } from './QrLoginPanel';
+import { QrScanner, type QrScanResult } from './QrScanner';
+import { Alert, ErrorState } from './StateViews';
+
+interface ProfilePanelProps {
+  variant: 'web' | 'mobile';
+}
+
+export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant }) => {
+  const {
+    user,
+    profile,
+    profileLoading,
+    profileError,
+    updateProfile,
+    refreshProfile,
+    signOut,
+  } = useAuth();
+
+  const [displayName, setDisplayName] = useState('');
+  const [about, setAbout] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveOk, setSaveOk] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+  const [showQr, setShowQr] = useState(false);
+  const [showScanner, setShowScanner] = useState(false);
+
+  useEffect(() => {
+    if (!profile) return;
+    setDisplayName(profile.display_name || '');
+    setAbout(profile.about || '');
+    setAvatarUrl(profile.avatar_url || '');
+  }, [profile]);
+
+  useEffect(() => {
+    if (!saveOk) return;
+    const timer = window.setTimeout(() => setSaveOk(false), 3500);
+    return () => window.clearTimeout(timer);
+  }, [saveOk]);
+
+  const handleSave = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!displayName.trim()) {
+      setSaveError('Bitte gib einen Anzeigenamen ein.');
+      return;
+    }
+    setSaving(true);
+    setSaveError(null);
+    setSaveOk(false);
+    try {
+      await updateProfile({ display_name: displayName, about, avatar_url: avatarUrl });
+      setSaveOk(true);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Profil konnte nicht gespeichert werden.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setSigningOut(true);
+    setSignOutError(null);
+    try {
+      await signOut();
+    } catch (err) {
+      setSignOutError(err instanceof Error ? err.message : 'Abmelden fehlgeschlagen.');
+      setSigningOut(false);
+    }
+  };
+
+  const handleConfirmWebLogin = async (raw: string): Promise<QrScanResult> => {
+    if (!supabase) return { ok: false, message: 'Supabase ist nicht konfiguriert.' };
+    const credentials = parseQrLoginContent(raw);
+    if (!credentials) {
+      return { ok: false, message: 'Das ist kein gültiger StarYak-Login-Code.' };
+    }
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    const session = sessionData.session;
+    if (sessionError || !session?.access_token || !session.refresh_token) {
+      return {
+        ok: false,
+        message: 'Deine Sitzung konnte nicht gelesen werden. Bitte melde dich erneut an.',
+      };
+    }
+    try {
+      const payload = await encryptSessionTokens(
+        { access_token: session.access_token, refresh_token: session.refresh_token },
+        credentials.secret
+      );
+      const { data, error } = await supabase.rpc('qr_submit_session', {
+        p_token: credentials.token,
+        p_payload: payload,
+      });
+      if (error) {
+        return {
+          ok: false,
+          message: mapDataError(error, 'Web-Anmeldung konnte nicht bestätigt werden.'),
+        };
+      }
+      if (data !== true) {
+        return {
+          ok: false,
+          message:
+            'QR-Code ist abgelaufen oder wurde bereits verwendet. Generiere im Browser einen neuen Code.',
+        };
+      }
+      return {
+        ok: true,
+        message: 'Web-Anmeldung bestätigt. Das Browser-Fenster wird jetzt angemeldet.',
+      };
+    } catch (err) {
+      if (err instanceof Error && err.message === 'crypto_unavailable') {
+        return {
+          ok: false,
+          message:
+            'Die Verschlüsselung für den QR-Login benötigt eine sichere HTTPS-Verbindung.',
+        };
+      }
+      return {
+        ok: false,
+        message: mapDataError(err, 'Web-Anmeldung konnte nicht bestätigt werden.'),
+      };
+    }
+  };
+
+  return (
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-4">
+      <div>
+        <p className="text-[11px] font-extrabold uppercase tracking-[0.24em] text-brand-soft">
+          Profil
+        </p>
+        <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-snow">Mein Konto</h1>
+        <p className="mt-1 text-sm text-mist">Deine Profildaten kommen direkt aus Supabase.</p>
+      </div>
+
+      {profileLoading && !profile ? (
+        <div className="sse-card flex flex-col gap-3 p-5">
+          <div className="sse-skeleton h-16 w-16 rounded-full" />
+          <div className="sse-skeleton h-4 w-1/3" />
+          <div className="sse-skeleton h-3 w-1/2" />
+        </div>
+      ) : profileError && !profile ? (
+        <div className="sse-card">
+          <ErrorState
+            title="Profil konnte nicht geladen werden"
+            text={profileError}
+            onRetry={() => void refreshProfile()}
+          />
+        </div>
+      ) : (
+        <section className="sse-card overflow-hidden">
+          <div className="h-20 bg-gradient-to-r from-brand/70 via-brand to-brand-soft/70" />
+          <div className="px-5 pb-5">
+            <div className="-mt-9 flex items-end justify-between gap-3">
+              <Avatar
+                name={profile?.display_name || user?.email}
+                src={profile?.avatar_url}
+                size="xl"
+                className="ring-4 ring-panel"
+              />
+              <span className="sse-badge mb-1">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Supabase-Konto
+              </span>
+            </div>
+            <h2 className="mt-3 truncate text-xl font-extrabold text-snow">
+              {profile?.display_name || 'Kein Anzeigename'}
+            </h2>
+            <p className="truncate text-sm text-mist">{user?.email || '–'}</p>
+            {profile?.about ? (
+              <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-mist">
+                {profile.about}
+              </p>
+            ) : null}
+            <p className="mt-3 text-xs text-mist">
+              Mitglied seit {formatDate(profile?.created_at)}
+            </p>
+          </div>
+        </section>
+      )}
+
+      <section className="sse-card flex flex-col gap-3 p-5">
+        <h3 className="text-base font-extrabold text-snow">Profil bearbeiten</h3>
+        {profileError && profile ? <Alert tone="warn">{profileError}</Alert> : null}
+        <form onSubmit={handleSave} className="flex flex-col gap-3">
+          <div>
+            <label className="sse-input-label" htmlFor="profile-display-name">
+              Anzeigename
+            </label>
+            <input
+              id="profile-display-name"
+              value={displayName}
+              onChange={(event) => setDisplayName(event.target.value)}
+              className="sse-input"
+              placeholder="Dein Name"
+              maxLength={60}
+              disabled={saving}
+            />
+          </div>
+          <div>
+            <label className="sse-input-label" htmlFor="profile-about">
+              Über mich
+            </label>
+            <textarea
+              id="profile-about"
+              value={about}
+              onChange={(event) => setAbout(event.target.value)}
+              className="sse-input resize-none"
+              placeholder="Kurz über dich (optional)"
+              rows={2}
+              maxLength={160}
+              disabled={saving}
+            />
+          </div>
+          <div>
+            <label className="sse-input-label" htmlFor="profile-avatar-url">
+              Avatar-URL (optional)
+            </label>
+            <input
+              id="profile-avatar-url"
+              type="url"
+              inputMode="url"
+              value={avatarUrl}
+              onChange={(event) => setAvatarUrl(event.target.value)}
+              className="sse-input"
+              placeholder="https://…"
+              maxLength={500}
+              disabled={saving}
+            />
+          </div>
+          {saveError ? <Alert tone="error">{saveError}</Alert> : null}
+          {saveOk ? <Alert tone="success">Profil gespeichert.</Alert> : null}
+          <div className="flex justify-end">
+            <button type="submit" disabled={saving || !user} className="sse-btn-primary sy-tap">
+              {saving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Save className="h-4 w-4" />
+              )}
+              Profil speichern
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section className="sse-card flex flex-col gap-3 p-5">
+        <div>
+          <h3 className="text-base font-extrabold text-snow">
+            {variant === 'web' ? 'Mobilgerät per QR-Code anmelden' : 'Web-Anmeldung bestätigen'}
+          </h3>
+          <p className="mt-1 text-sm leading-relaxed text-mist">
+            {variant === 'web'
+              ? 'Öffne die StarYak-App auf deinem Android-Gerät und scanne den QR-Code. Der Code ist 2 Minuten gültig und nur einmal nutzbar.'
+              : 'Scanne den QR-Code, der im Browser auf www.staryak.chat angezeigt wird, um die Web-Anmeldung zu bestätigen.'}
+          </p>
+        </div>
+
+        {variant === 'web' ? (
+          <>
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowQr((value) => !value)}
+                className="sse-btn-primary sy-tap"
+              >
+                <QrCode className="h-4 w-4" />
+                {showQr ? 'QR-Code ausblenden' : 'QR-Code anzeigen'}
+              </button>
+            </div>
+            {showQr ? (
+              <div className="rounded-2xl border border-line bg-night-2/70 p-4">
+                <QrLoginPanel direction="to-mobile" onClose={() => setShowQr(false)} />
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => setShowScanner(true)}
+              className="sse-btn-secondary sy-tap min-h-[52px] w-full text-base"
+            >
+              <ScanLine className="h-5 w-5" />
+              QR-Code scannen
+            </button>
+            {showScanner ? (
+              <QrScanner
+                title="Web-Anmeldung bestätigen"
+                hint="Scanne den QR-Code aus der Web-Ansicht auf www.staryak.chat."
+                onCancel={() => setShowScanner(false)}
+                onResult={handleConfirmWebLogin}
+              />
+            ) : null}
+          </>
+        )}
+      </section>
+
+      <section className="sse-card flex flex-col gap-2 p-5 text-sm">
+        <h3 className="text-base font-extrabold text-snow">Über StarYak Chat</h3>
+        <p className="text-mist">
+          Betrieben durch{' '}
+          <a
+            href={OPERATOR_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="font-semibold text-brand-soft hover:underline"
+          >
+            StarYak Studios Entwicklungen · sseasum.eu
+          </a>
+        </p>
+        <a
+          href={SITE_URL}
+          target="_blank"
+          rel="noreferrer"
+          className="font-semibold text-brand-soft hover:underline"
+        >
+          www.staryak.chat
+        </a>
+        {variant === 'web' ? (
+          <a href={MOBILE_ROUTE} className="font-semibold text-brand-soft hover:underline">
+            Android-Ansicht öffnen
+          </a>
+        ) : (
+          <p className="text-xs text-mist">Du nutzt die StarYak-Ansicht für Android.</p>
+        )}
+      </section>
+
+      <section className="sse-card flex flex-col gap-3 p-5">
+        <h3 className="text-base font-extrabold text-snow">Sitzung</h3>
+        {signOutError ? <Alert tone="error">{signOutError}</Alert> : null}
+        <button
+          type="button"
+          onClick={() => void handleSignOut()}
+          disabled={signingOut}
+          className="sse-btn-secondary sy-tap w-full min-h-[52px]"
+        >
+          {signingOut ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <LogOut className="h-4 w-4" />
+          )}
+          Abmelden
+        </button>
+      </section>
+    </div>
+  );
+};

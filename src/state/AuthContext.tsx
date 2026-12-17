@@ -1,0 +1,302 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
+import type { Session, User } from '@supabase/supabase-js';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { mapAuthError, mapDataError } from '../lib/errors';
+
+export interface Profile {
+  id: string;
+  display_name: string;
+  about: string;
+  avatar_url: string | null;
+  onboarded: boolean;
+  last_seen_at: string | null;
+  created_at: string;
+}
+
+export type AuthStatus = 'loading' | 'authenticated' | 'anonymous' | 'unconfigured';
+
+export interface SignUpResult {
+  needsEmailConfirmation: boolean;
+}
+
+export interface ProfilePatch {
+  display_name?: string;
+  about?: string;
+  avatar_url?: string | null;
+}
+
+interface AuthContextValue {
+  status: AuthStatus;
+  configError: string | null;
+  session: Session | null;
+  user: User | null;
+  profile: Profile | null;
+  profileLoading: boolean;
+  profileError: string | null;
+  signIn: (email: string, password: string) => Promise<void>;
+  signUp: (email: string, password: string, displayName: string) => Promise<SignUpResult>;
+  signOut: () => Promise<void>;
+  updateProfile: (patch: ProfilePatch) => Promise<void>;
+  refreshProfile: () => Promise<void>;
+  requestPasswordReset: (email: string) => Promise<void>;
+}
+
+const PROFILE_COLUMNS = 'id, display_name, about, avatar_url, onboarded, last_seen_at, created_at';
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+function normalizeProfileRow(data: unknown): Profile | null {
+  if (!data) return null;
+  const row = (Array.isArray(data) ? data[0] : data) as Partial<Profile> | null;
+  if (!row || !row.id) return null;
+  return {
+    id: String(row.id),
+    display_name: String(row.display_name || ''),
+    about: String(row.about || ''),
+    avatar_url: row.avatar_url ? String(row.avatar_url) : null,
+    onboarded: Boolean(row.onboarded),
+    last_seen_at: row.last_seen_at ? String(row.last_seen_at) : null,
+    created_at: row.created_at ? String(row.created_at) : new Date().toISOString(),
+  };
+}
+
+export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [session, setSession] = useState<Session | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!supabase) {
+      setAuthReady(true);
+      return;
+    }
+    let active = true;
+
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) return;
+        setSession(data.session ?? null);
+        setAuthReady(true);
+      })
+      .catch(() => {
+        if (active) setAuthReady(true);
+      });
+
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession ?? null);
+      setAuthReady(true);
+    });
+
+    return () => {
+      active = false;
+      listener.subscription.unsubscribe();
+    };
+  }, []);
+
+  const userId = session?.user?.id ?? null;
+  const userEmail = session?.user?.email ?? '';
+  const userMetaName =
+    typeof session?.user?.user_metadata?.display_name === 'string'
+      ? session.user.user_metadata.display_name
+      : '';
+
+  const loadProfile = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!supabase || !userId) {
+        setProfile(null);
+        setProfileLoading(false);
+        setProfileError(null);
+        return;
+      }
+      if (!options?.silent) setProfileLoading(true);
+      setProfileError(null);
+      try {
+        const { data, error } = await supabase
+          .from('profiles')
+          .select(PROFILE_COLUMNS)
+          .eq('id', userId)
+          .maybeSingle();
+        if (error) throw error;
+
+        let row = normalizeProfileRow(data);
+        if (!row) {
+          const fallbackName =
+            userMetaName.trim() || (userEmail ? userEmail.split('@')[0] : '') || 'StarYak Nutzer';
+          const { data: ensured, error: ensureError } = await supabase.rpc('ensure_profile', {
+            p_display_name: fallbackName,
+          });
+          if (ensureError) throw ensureError;
+          row = normalizeProfileRow(ensured);
+        }
+        setProfile(row);
+        void supabase.rpc('touch_last_seen').then(
+          () => undefined,
+          () => undefined
+        );
+      } catch (error) {
+        setProfileError(mapDataError(error, 'Profil konnte nicht geladen werden.'));
+      } finally {
+        setProfileLoading(false);
+      }
+    },
+    [userId, userEmail, userMetaName]
+  );
+
+  useEffect(() => {
+    if (!userId) {
+      setProfile(null);
+      setProfileLoading(false);
+      setProfileError(null);
+      return;
+    }
+    void loadProfile();
+  }, [userId, loadProfile]);
+
+  const signIn = useCallback(async (email: string, password: string) => {
+    if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim().toLowerCase(),
+      password,
+    });
+    if (error) throw new Error(mapAuthError(error));
+    setSession(data.session ?? null);
+    setAuthReady(true);
+  }, []);
+
+  const signUp = useCallback(
+    async (email: string, password: string, displayName: string): Promise<SignUpResult> => {
+      if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
+      const cleanName = displayName.trim().slice(0, 60);
+      const { data, error } = await supabase.auth.signUp({
+        email: email.trim().toLowerCase(),
+        password,
+        options: {
+          data: { display_name: cleanName },
+          emailRedirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+        },
+      });
+      if (error) throw new Error(mapAuthError(error));
+      if (data.session) {
+        setSession(data.session);
+        setAuthReady(true);
+        return { needsEmailConfirmation: false };
+      }
+      return { needsEmailConfirmation: true };
+    },
+    []
+  );
+
+  const signOut = useCallback(async () => {
+    if (!supabase) return;
+    const { error } = await supabase.auth.signOut();
+    if (error) throw new Error(mapAuthError(error));
+    setSession(null);
+    setProfile(null);
+  }, []);
+
+  const updateProfile = useCallback(
+    async (patch: ProfilePatch) => {
+      if (!supabase || !userId) throw new Error('Nicht angemeldet.');
+      const payload: Record<string, unknown> = {};
+      if (patch.display_name !== undefined) {
+        const cleanName = patch.display_name.trim().replace(/\s+/g, ' ').slice(0, 60);
+        if (!cleanName) throw new Error('Bitte gib einen Anzeigenamen ein.');
+        payload.display_name = cleanName;
+      }
+      if (patch.about !== undefined) {
+        payload.about = patch.about.trim().slice(0, 160);
+      }
+      if (patch.avatar_url !== undefined) {
+        const cleanUrl = (patch.avatar_url || '').trim().slice(0, 500);
+        if (cleanUrl && !/^https?:\/\//i.test(cleanUrl)) {
+          throw new Error('Die Avatar-URL muss mit http:// oder https:// beginnen.');
+        }
+        payload.avatar_url = cleanUrl || null;
+      }
+      if (Object.keys(payload).length === 0) return;
+
+      const { data, error } = await supabase
+        .from('profiles')
+        .update(payload)
+        .eq('id', userId)
+        .select(PROFILE_COLUMNS)
+        .single();
+      if (error) throw new Error(mapDataError(error, 'Profil konnte nicht gespeichert werden.'));
+      setProfile(normalizeProfileRow(data));
+    },
+    [userId]
+  );
+
+  const requestPasswordReset = useCallback(async (email: string) => {
+    if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+      redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+    });
+    if (error) throw new Error(mapAuthError(error));
+  }, []);
+
+  const refreshProfile = useCallback(async () => {
+    await loadProfile();
+  }, [loadProfile]);
+
+  const status: AuthStatus = !isSupabaseConfigured
+    ? 'unconfigured'
+    : !authReady
+      ? 'loading'
+      : session
+        ? 'authenticated'
+        : 'anonymous';
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      status,
+      configError: isSupabaseConfigured
+        ? null
+        : 'VITE_SUPABASE_URL und VITE_SUPABASE_ANON_KEY sind nicht gesetzt.',
+      session,
+      user: session?.user ?? null,
+      profile,
+      profileLoading,
+      profileError,
+      signIn,
+      signUp,
+      signOut,
+      updateProfile,
+      refreshProfile,
+      requestPasswordReset,
+    }),
+    [
+      status,
+      session,
+      profile,
+      profileLoading,
+      profileError,
+      signIn,
+      signUp,
+      signOut,
+      updateProfile,
+      refreshProfile,
+      requestPasswordReset,
+    ]
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+};
+
+export function useAuth(): AuthContextValue {
+  const context = useContext(AuthContext);
+  if (!context) {
+    throw new Error('useAuth muss innerhalb von AuthProvider verwendet werden.');
+  }
+  return context;
+}
