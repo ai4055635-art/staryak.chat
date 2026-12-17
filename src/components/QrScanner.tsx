@@ -38,21 +38,58 @@ function getBarcodeDetectorCtor(): BarcodeDetectorCtor | null {
   return typeof w.BarcodeDetector === 'function' ? w.BarcodeDetector : null;
 }
 
+function errorName(error: unknown): string {
+  return (error as { name?: string } | null)?.name || '';
+}
+
 function cameraErrorMessage(error: unknown): string {
-  const name = (error as { name?: string } | null)?.name || '';
+  const name = errorName(error);
   if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') {
-    return 'Kamera-Zugriff wurde verweigert. Erlaube den Kamerazugriff für die StarYak-App in den Android-Einstellungen oder gib den Code manuell ein.';
+    return 'Kamera-Zugriff wurde verweigert. Erlaube den Kamerazugriff für die StarYak-App in den Android-Einstellungen und tippe auf „Erneut scannen“, oder gib den Code manuell ein.';
   }
   if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
     return 'Keine Kamera gefunden. Du kannst den Code manuell eingeben.';
   }
   if (name === 'NotReadableError' || name === 'TrackStartError') {
-    return 'Die Kamera wird gerade von einer anderen App verwendet. Schließe die andere App und versuche es erneut.';
+    return 'Die Kamera wird gerade von einer anderen App verwendet. Schließe die andere App und tippe auf „Erneut scannen“.';
   }
-  if (name === 'OverconstrainedError') {
-    return 'Die Kamera unterstützt die angeforderten Einstellungen nicht.';
+  if (name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError') {
+    return 'Die Kamera unterstützt die angeforderten Einstellungen nicht. Tippe auf „Erneut scannen“ oder gib den Code manuell ein.';
+  }
+  if (name === 'NotSupportedError') {
+    return 'Kamera ist in dieser Umgebung nicht verfügbar. Erlaube den Kamerazugriff in den Android-Einstellungen für die StarYak-App oder gib den Code manuell ein.';
   }
   return 'Kamera konnte nicht gestartet werden. Erlaube den Kamerazugriff oder gib den Code manuell ein.';
+}
+
+/** Einige Android-WebViews lehnen facingMode-/Größen-Constraints ab – dann ohne Constraints erneut versuchen. */
+async function requestCameraStream(): Promise<MediaStream> {
+  const mediaDevices = navigator.mediaDevices;
+  if (!mediaDevices?.getUserMedia) {
+    const error = new Error('unsupported');
+    error.name = 'NotSupportedError';
+    throw error;
+  }
+  try {
+    return await mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      },
+    });
+  } catch (error) {
+    const name = errorName(error);
+    if (
+      name === 'NotAllowedError' ||
+      name === 'PermissionDeniedError' ||
+      name === 'SecurityError'
+    ) {
+      throw error;
+    }
+    return mediaDevices.getUserMedia({ audio: false, video: true });
+  }
 }
 
 export const QrScanner: React.FC<QrScannerProps> = ({
@@ -68,19 +105,27 @@ export const QrScanner: React.FC<QrScannerProps> = ({
   const [manualValue, setManualValue] = useState('');
   const [cameraRun, setCameraRun] = useState(0);
 
-  const mountedRef = useRef(true);
+  const phaseRef = useRef<Phase>('starting');
   const busyRef = useRef(false);
   const timerRef = useRef<number | null>(null);
+  const watchdogRef = useRef<number | null>(null);
+  const frameSeenRef = useRef(false);
   const streamRef = useRef<MediaStream | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const detectorRef = useRef<BarcodeDetectorLike | null>(null);
   const handleRawRef = useRef<(raw: string) => Promise<void>>(async () => undefined);
 
+  phaseRef.current = phase;
+
   const stopCamera = useCallback(() => {
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
+    }
+    if (watchdogRef.current !== null) {
+      window.clearTimeout(watchdogRef.current);
+      watchdogRef.current = null;
     }
     const stream = streamRef.current;
     streamRef.current = null;
@@ -128,15 +173,33 @@ export const QrScanner: React.FC<QrScannerProps> = ({
   handleRawRef.current = handleRaw;
 
   useEffect(() => {
-    mountedRef.current = true;
-    busyRef.current = false;
     let cancelled = false;
+    busyRef.current = false;
+    frameSeenRef.current = false;
+    detectorRef.current = null;
 
     const schedule = () => {
-      if (cancelled) return;
+      if (cancelled || busyRef.current) return;
       timerRef.current = window.setTimeout(() => {
         void detectFrame();
-      }, 260);
+      }, 240);
+    };
+
+    const decodeWithJsQr = (video: HTMLVideoElement): string | null => {
+      const canvas = canvasRef.current;
+      if (!canvas) return null;
+      const maxSide = 720;
+      const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return null;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const decoded = jsQR(image.data, image.width, image.height, {
+        inversionAttempts: 'attemptBoth',
+      });
+      return decoded?.data ?? null;
     };
 
     const detectFrame = async () => {
@@ -145,6 +208,15 @@ export const QrScanner: React.FC<QrScannerProps> = ({
       if (!video || video.readyState < 2 || video.videoWidth === 0) {
         schedule();
         return;
+      }
+
+      if (!frameSeenRef.current) {
+        frameSeenRef.current = true;
+        if (watchdogRef.current !== null) {
+          window.clearTimeout(watchdogRef.current);
+          watchdogRef.current = null;
+        }
+        setPhase('scanning');
       }
 
       let raw: string | null = null;
@@ -161,26 +233,11 @@ export const QrScanner: React.FC<QrScannerProps> = ({
         detectorRef.current = null;
       }
 
-      if (!raw) {
-        const canvas = canvasRef.current;
-        if (canvas) {
-          const maxSide = 640;
-          const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
-          canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-          canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-          const ctx = canvas.getContext('2d', { willReadFrequently: true });
-          if (ctx) {
-            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            try {
-              const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
-              const decoded = jsQR(image.data, image.width, image.height, {
-                inversionAttempts: 'dontInvert',
-              });
-              raw = decoded?.data ?? null;
-            } catch {
-              raw = null;
-            }
-          }
+      if (!raw && !cancelled) {
+        try {
+          raw = decodeWithJsQr(video);
+        } catch {
+          raw = null;
         }
       }
 
@@ -196,40 +253,72 @@ export const QrScanner: React.FC<QrScannerProps> = ({
     const run = async () => {
       setPhase('starting');
       setCameraError('');
-      if (!navigator.mediaDevices?.getUserMedia) {
+      if (typeof window !== 'undefined' && window.isSecureContext === false) {
         setCameraError(
-          'Kamera ist in dieser Umgebung nicht verfügbar. Erlaube den Kamerazugriff in den Android-Einstellungen für die StarYak-App oder gib den Code manuell ein.'
+          'Die Kamera ist nur über eine sichere HTTPS-Verbindung verfügbar. Du kannst den Code manuell eingeben.'
         );
         setPhase('camera-error');
         return;
       }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: {
-            facingMode: { ideal: 'environment' },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
-        });
-        if (cancelled) {
+        const stream = await requestCameraStream();
+        if (cancelled || busyRef.current) {
           stream.getTracks().forEach((track) => track.stop());
           return;
         }
         streamRef.current = stream;
+
+        stream.getVideoTracks().forEach((track) => {
+          track.addEventListener('ended', () => {
+            if (cancelled || busyRef.current || streamRef.current !== stream) return;
+            stopCamera();
+            setCameraError(
+              'Die Kamera wurde beendet, zum Beispiel durch eine andere App. Tippe auf „Erneut scannen“.'
+            );
+            setPhase('camera-error');
+          });
+        });
+
         const video = videoRef.current;
         if (!video) return;
         video.srcObject = stream;
         try {
           await video.play();
         } catch {
-          // Detection still runs when the video element renders frames.
+          // Manche WebViews brauchen loadedmetadata, bevor play() erneut klappt.
+          await new Promise<void>((resolve) => {
+            const onReady = () => {
+              video.removeEventListener('loadedmetadata', onReady);
+              void video.play().then(
+                () => resolve(),
+                () => resolve()
+              );
+            };
+            video.addEventListener('loadedmetadata', onReady);
+            window.setTimeout(() => {
+              video.removeEventListener('loadedmetadata', onReady);
+              resolve();
+            }, 2500);
+          });
         }
-        if (cancelled) return;
-        setPhase('scanning');
+        if (cancelled || busyRef.current) {
+          stopCamera();
+          return;
+        }
+
+        watchdogRef.current = window.setTimeout(() => {
+          if (cancelled || frameSeenRef.current || busyRef.current) return;
+          stopCamera();
+          setCameraError(
+            'Die Kameravorschau konnte nicht gestartet werden. Tippe auf „Erneut scannen“ oder gib den Code manuell ein.'
+          );
+          setPhase('camera-error');
+        }, 10_000);
+
         schedule();
       } catch (error) {
         if (cancelled) return;
+        stopCamera();
         setCameraError(cameraErrorMessage(error));
         setPhase('camera-error');
       }
@@ -239,13 +328,31 @@ export const QrScanner: React.FC<QrScannerProps> = ({
 
     return () => {
       cancelled = true;
-      mountedRef.current = false;
       stopCamera();
     };
   }, [cameraRun, stopCamera]);
 
+  // Kamera im Hintergrund freigeben und beim Zurückkehren sauber neu starten.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        stopCamera();
+        return;
+      }
+      const current = phaseRef.current;
+      if (current === 'starting' || current === 'scanning') {
+        busyRef.current = false;
+        frameSeenRef.current = false;
+        setCameraRun((run) => run + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [stopCamera]);
+
   const retryCamera = () => {
     busyRef.current = false;
+    frameSeenRef.current = false;
     setMessage('');
     setCameraError('');
     setPhase('starting');

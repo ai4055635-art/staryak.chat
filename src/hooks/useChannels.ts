@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { mapDataError } from '../lib/errors';
+import { ensureRealtimeConnected, onAppResume } from '../lib/appResume';
 import type { Channel, ConnectionState, LatestMessage, MessageRow } from '../types';
 
 export interface UseChannelsResult {
@@ -12,6 +13,8 @@ export interface UseChannelsResult {
   reload: () => void;
   createChannel: (name: string, description: string, userId: string) => Promise<Channel>;
 }
+
+type RealtimeChannelHandle = ReturnType<NonNullable<typeof supabase>['channel']>;
 
 export function useChannels(enabled: boolean): UseChannelsResult {
   const [channels, setChannels] = useState<Channel[]>([]);
@@ -33,6 +36,7 @@ export function useChannels(enabled: boolean): UseChannelsResult {
     }
 
     let cancelled = false;
+    let realtimeChannel: RealtimeChannelHandle | null = null;
     setLoading(true);
     setError(null);
     setConnection('connecting');
@@ -81,50 +85,86 @@ export function useChannels(enabled: boolean): UseChannelsResult {
       }
     };
 
-    void fetchAll(true);
+    const subscribeRealtime = () => {
+      if (cancelled) return;
+      realtimeChannel = client
+        .channel('staryak-channels-realtime')
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'channels' },
+          () => {
+            void fetchAll(false);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'messages' },
+          (payload) => {
+            const row = payload.new as Partial<MessageRow>;
+            if (!row.channel_id || !row.id || !row.created_at) return;
+            setLatestByChannel((prev) => {
+              const existing = prev[row.channel_id as string];
+              if (existing && existing.created_at > String(row.created_at)) return prev;
+              return {
+                ...prev,
+                [row.channel_id as string]: {
+                  id: String(row.id),
+                  body: String(row.body || ''),
+                  sender_id: String(row.sender_id || ''),
+                  created_at: String(row.created_at),
+                },
+              };
+            });
+          }
+        )
+        .subscribe((status) => {
+          if (cancelled) return;
+          if (status === 'SUBSCRIBED') {
+            setConnection('online');
+          } else if (
+            status === 'CHANNEL_ERROR' ||
+            status === 'TIMED_OUT' ||
+            status === 'CLOSED'
+          ) {
+            setConnection('reconnecting');
+          }
+        });
+    };
 
-    const realtime = client
-      .channel('staryak-channels-realtime')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'channels' },
-        () => {
-          void fetchAll(false);
+    const reconnectRealtime = async () => {
+      if (cancelled) return;
+      setConnection('reconnecting');
+      const previous = realtimeChannel;
+      realtimeChannel = null;
+      if (previous) {
+        try {
+          await client.removeChannel(previous);
+        } catch {
+          // ignore
         }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'messages' },
-        (payload) => {
-          const row = payload.new as Partial<MessageRow>;
-          if (!row.channel_id || !row.id || !row.created_at) return;
-          setLatestByChannel((prev) => {
-            const existing = prev[row.channel_id as string];
-            if (existing && existing.created_at > String(row.created_at)) return prev;
-            return {
-              ...prev,
-              [row.channel_id as string]: {
-                id: String(row.id),
-                body: String(row.body || ''),
-                sender_id: String(row.sender_id || ''),
-                created_at: String(row.created_at),
-              },
-            };
-          });
-        }
-      )
-      .subscribe((status) => {
-        if (cancelled) return;
-        if (status === 'SUBSCRIBED') {
-          setConnection('online');
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-          setConnection('reconnecting');
-        }
-      });
+      }
+      if (cancelled) return;
+      ensureRealtimeConnected(client);
+      subscribeRealtime();
+    };
+
+    void fetchAll(true);
+    subscribeRealtime();
+
+    const stopResume = onAppResume(() => {
+      if (cancelled) return;
+      void (async () => {
+        await reconnectRealtime();
+        await fetchAll(false);
+      })();
+    });
 
     return () => {
       cancelled = true;
-      void client.removeChannel(realtime);
+      stopResume();
+      if (realtimeChannel) {
+        void client.removeChannel(realtimeChannel);
+      }
     };
   }, [enabled, reloadKey]);
 

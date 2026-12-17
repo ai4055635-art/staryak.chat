@@ -9,6 +9,7 @@ import React, {
 import type { Session, User } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { mapAuthError, mapDataError } from '../lib/errors';
+import { ensureRealtimeConnected, onAppResume } from '../lib/appResume';
 
 export interface Profile {
   id: string;
@@ -161,6 +162,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     void loadProfile();
   }, [userId, loadProfile]);
+
+  // Nach längerem Hintergrund die Sitzung auffrischen und Realtime neu verbinden.
+  useEffect(() => {
+    if (!supabase) return;
+    const client = supabase;
+    return onAppResume(() => {
+      void client.auth
+        .getSession()
+        .then(({ data }) => {
+          if (data.session) ensureRealtimeConnected(client);
+        })
+        .catch(() => undefined);
+    });
+  }, []);
 
   const signIn = useCallback(async (email: string, password: string) => {
     if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');

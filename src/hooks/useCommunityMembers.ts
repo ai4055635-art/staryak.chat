@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { mapDataError } from '../lib/errors';
+import { ensureRealtimeConnected, onAppResume } from '../lib/appResume';
 import type { PublicProfile } from '../types';
 
 export interface UseCommunityMembersResult {
@@ -9,6 +10,8 @@ export interface UseCommunityMembersResult {
   error: string | null;
   reload: () => void;
 }
+
+type RealtimeChannelHandle = ReturnType<NonNullable<typeof supabase>['channel']>;
 
 export function useCommunityMembers(enabled: boolean): UseCommunityMembersResult {
   const [members, setMembers] = useState<PublicProfile[]>([]);
@@ -25,6 +28,7 @@ export function useCommunityMembers(enabled: boolean): UseCommunityMembersResult
       return;
     }
     let cancelled = false;
+    let realtimeChannel: RealtimeChannelHandle | null = null;
 
     const load = async (showLoader: boolean) => {
       if (showLoader) setLoading(true);
@@ -42,18 +46,44 @@ export function useCommunityMembers(enabled: boolean): UseCommunityMembersResult
       }
     };
 
-    void load(true);
+    const subscribeRealtime = () => {
+      if (cancelled) return;
+      realtimeChannel = client
+        .channel('staryak-members-realtime')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => {
+          void load(false);
+        })
+        .subscribe();
+    };
 
-    const realtime = client
-      .channel('staryak-members-realtime')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => {
-        void load(false);
-      })
-      .subscribe();
+    void load(true);
+    subscribeRealtime();
+
+    const stopResume = onAppResume(() => {
+      if (cancelled) return;
+      void (async () => {
+        const previous = realtimeChannel;
+        realtimeChannel = null;
+        if (previous) {
+          try {
+            await client.removeChannel(previous);
+          } catch {
+            // ignore
+          }
+        }
+        if (cancelled) return;
+        ensureRealtimeConnected(client);
+        subscribeRealtime();
+        await load(false);
+      })();
+    });
 
     return () => {
       cancelled = true;
-      void client.removeChannel(realtime);
+      stopResume();
+      if (realtimeChannel) {
+        void client.removeChannel(realtimeChannel);
+      }
     };
   }, [enabled, reloadKey]);
 
