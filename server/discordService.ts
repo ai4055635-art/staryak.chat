@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 import {
-  DiscordUserSummary,
+  type DiscordUserSummary,
   SESSION_COOKIE_NAME,
   STATE_COOKIE_NAME,
   consumeOAuthState,
@@ -12,7 +12,7 @@ import {
   isAllowedRequestOrigin,
   renderOAuthCallbackHtml,
   saveOAuthSession,
-} from './oauthHelpers';
+} from './oauthHelpers.ts';
 
 const DISCORD_API_BASE = 'https://discord.com/api/v10';
 const DISCORD_AUTHORIZE_URL = 'https://discord.com/oauth2/authorize';
@@ -100,20 +100,30 @@ async function discordFetch<T>(
   authHeader: string,
   init?: RequestInit
 ): Promise<{ ok: boolean; status: number; data: T | null; errorText?: string }> {
-  const resp = await fetch(`${DISCORD_API_BASE}${path}`, {
-    ...init,
-    headers: {
-      Authorization: authHeader,
-      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(init?.headers || {}),
-    },
-  });
+  let resp: globalThis.Response;
+  try {
+    resp = await fetch(`${DISCORD_API_BASE}${path}`, {
+      ...init,
+      headers: {
+        Authorization: authHeader,
+        ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(init?.headers || {}),
+      },
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      status: 502,
+      data: null,
+      errorText: err instanceof Error ? err.message : 'Discord API nicht erreichbar.',
+    };
+  }
 
   if (resp.status === 204) {
     return { ok: true, status: 204, data: null };
   }
 
-  const text = await resp.text();
+  const text = await resp.text().catch(() => '');
   let parsed: T | null = null;
   try {
     parsed = text ? (JSON.parse(text) as T) : null;
@@ -377,66 +387,72 @@ export function registerDiscordRoutes(app: Express): void {
 
   // 3. OAuth Session Status
   app.get('/api/auth/status', async (req: Request, res: Response) => {
-    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getOAuthSession(sid);
-    const configured = Boolean(getDiscordClientId() && getDiscordClientSecret());
-    const botConfigured = Boolean(getDiscordBotToken());
-    const redirectUri = getRedirectUri('/auth/callback', req);
-    const botInviteUrl = buildBotInviteUrl();
+    try {
+      const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+      const session = getOAuthSession(sid);
+      const configured = Boolean(getDiscordClientId() && getDiscordClientSecret());
+      const botConfigured = Boolean(getDiscordBotToken());
+      const redirectUri = getRedirectUri('/auth/callback', req);
+      const botInviteUrl = buildBotInviteUrl();
 
-    if (!session) {
+      if (!session) {
+        res.json({
+          connected: false,
+          configured,
+          botConfigured,
+          redirectUri,
+          botInviteUrl,
+          user: null,
+        });
+        return;
+      }
+
+      let user = session.user || null;
+      if (!user && session.accessToken.startsWith('demo-token-')) {
+        user = {
+          id: '849203948576849302',
+          username: 'staryak_pro_gamer',
+          global_name: 'StarYak Gamer 🎮',
+          avatar: null,
+          email: 'gamer@staryak.chat',
+          verified: true,
+          premium_type: 2,
+        };
+      } else if (!user) {
+        const meResult = await discordFetch<DiscordUserSummary>(
+          '/users/@me',
+          `Bearer ${session.accessToken}`
+        );
+        if (meResult.ok && meResult.data) {
+          user = meResult.data;
+          saveOAuthSession(sid!, {
+            accessToken: session.accessToken,
+            refreshToken: session.refreshToken,
+            scope: session.scope,
+            tokenExpiresAt: session.tokenExpiresAt,
+            user,
+          });
+        }
+      }
+
       res.json({
-        connected: false,
+        connected: true,
         configured,
         botConfigured,
         redirectUri,
         botInviteUrl,
-        user: null,
+        user,
       });
-      return;
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Discord-Status konnte nicht geladen werden.',
+      });
     }
-
-    let user = session.user || null;
-    if (!user && session.accessToken.startsWith('demo-token-')) {
-      user = {
-        id: '849203948576849302',
-        username: 'staryak_pro_gamer',
-        global_name: 'StarYak Gamer 🎮',
-        avatar: null,
-        email: 'gamer@staryak.chat',
-        verified: true,
-        premium_type: 2,
-      };
-    } else if (!user) {
-      const meResult = await discordFetch<DiscordUserSummary>(
-        '/users/@me',
-        `Bearer ${session.accessToken}`
-      );
-      if (meResult.ok && meResult.data) {
-        user = meResult.data;
-        saveOAuthSession(sid!, {
-          accessToken: session.accessToken,
-          refreshToken: session.refreshToken,
-          scope: session.scope,
-          tokenExpiresAt: session.tokenExpiresAt,
-          user,
-        });
-      }
-    }
-
-    res.json({
-      connected: true,
-      configured,
-      botConfigured,
-      redirectUri,
-      botInviteUrl,
-      user,
-    });
   });
 
   // 4. Logout (CSRF origin-checked)
   app.post('/api/auth/logout', (req: Request, res: Response) => {
-    if (!isAllowedRequestOrigin(req.headers.origin)) {
+    if (!isAllowedRequestOrigin(req.headers.origin, req)) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
     }
@@ -448,546 +464,627 @@ export function registerDiscordRoutes(app: Express): void {
 
   // 5. Real Discord Guilds (Servers) for connected user
   app.get('/api/discord/guilds', async (req: Request, res: Response) => {
-    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getOAuthSession(sid);
-    if (!session) {
-      res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
-      return;
-    }
+    try {
+      const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+      const session = getOAuthSession(sid);
+      if (!session) {
+        res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
+        return;
+      }
 
-    const guildsRes = await fetchUserGuilds(session.accessToken);
-    if (!guildsRes.ok || !guildsRes.data) {
-      res.status(guildsRes.status === 401 ? 401 : 400).json({
-        error: guildsRes.errorText || 'Discord-Server konnten nicht geladen werden.',
-      });
-      return;
-    }
+      const guildsRes = await fetchUserGuilds(session.accessToken);
+      if (!guildsRes.ok || !guildsRes.data) {
+        res.status(guildsRes.status === 401 ? 401 : 400).json({
+          error: guildsRes.errorText || 'Discord-Server konnten nicht geladen werden.',
+        });
+        return;
+      }
 
-    const botToken = getDiscordBotToken();
-    const enriched = await Promise.all(
-      guildsRes.data.slice(0, 40).map(async (g) => {
-        let botInGuild = session.accessToken.startsWith('demo-token-');
-        let memberCount = g.approximate_member_count || 100;
-        if (botToken && !session.accessToken.startsWith('demo-token-')) {
-          const check = await discordFetch<{ approximate_member_count?: number }>(
-            `/guilds/${g.id}?with_counts=true`,
-            `Bot ${botToken}`
-          );
-          if (check.ok) {
-            botInGuild = true;
-            if (check.data?.approximate_member_count) {
-              memberCount = check.data.approximate_member_count;
+      const botToken = getDiscordBotToken();
+      const enriched = await Promise.all(
+        guildsRes.data.slice(0, 40).map(async (g) => {
+          let botInGuild = session.accessToken.startsWith('demo-token-');
+          let memberCount = g.approximate_member_count || 100;
+          if (botToken && !session.accessToken.startsWith('demo-token-')) {
+            const check = await discordFetch<{ approximate_member_count?: number }>(
+              `/guilds/${g.id}?with_counts=true`,
+              `Bot ${botToken}`
+            );
+            if (check.ok) {
+              botInGuild = true;
+              if (check.data?.approximate_member_count) {
+                memberCount = check.data.approximate_member_count;
+              }
             }
           }
-        }
-        return {
-          id: g.id,
-          name: g.name,
-          icon: g.icon,
-          owner: Boolean(g.owner),
-          canManage: hasManagePermission(g.permissions, g.owner),
-          memberCount,
-          botInGuild,
-          botInviteUrl: buildBotInviteUrl(g.id),
-        };
-      })
-    );
+          return {
+            id: g.id,
+            name: g.name,
+            icon: g.icon,
+            owner: Boolean(g.owner),
+            canManage: hasManagePermission(g.permissions, g.owner),
+            memberCount,
+            botInGuild,
+            botInviteUrl: buildBotInviteUrl(g.id),
+          };
+        })
+      );
 
-    res.json({
-      guilds: enriched,
-      botConfigured: Boolean(botToken) || session.accessToken.startsWith('demo-token-'),
-    });
+      res.json({
+        guilds: enriched,
+        botConfigured: Boolean(botToken) || session.accessToken.startsWith('demo-token-'),
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Discord-Server konnten nicht geladen werden.',
+      });
+    }
   });
 
   // 6. Real Discord Guild Details (Channels, Roles, Members via Bot Token)
   app.get('/api/discord/guilds/:guildId/details', async (req: Request, res: Response) => {
-    const guildId = req.params['guildId'];
-    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getOAuthSession(sid);
-    if (!session) {
-      res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
-      return;
-    }
+    try {
+      const guildId = req.params['guildId'];
+      const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+      const session = getOAuthSession(sid);
+      if (!session) {
+        res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
+        return;
+      }
 
-    if (session.accessToken.startsWith('demo-token-')) {
-      // Return rich demo channels and roles for demo mode
-      const mockChannels = [
-        { id: 'cat-1', name: 'INFO & NEWS', type: 4 },
-        { id: 'ch-1', name: 'ankündigungen', type: 5, parent_id: 'cat-1', topic: 'Turnier-Updates' },
-        { id: 'cat-2', name: 'SQUAD CHATS', type: 4 },
-        { id: 'ch-2', name: 'allgemeiner-talk', type: 0, parent_id: 'cat-2', topic: 'Gaming Chat' },
-        { id: 'cat-3', name: 'VOICE LOBBIES', type: 4 },
-        { id: 'ch-3', name: 'Matchmaking Voice', type: 2, parent_id: 'cat-3', bitrate: 96000 },
-        { id: 'ch-4', name: 'High-Res Video Stream', type: 2, parent_id: 'cat-3', bitrate: 128000 },
-      ];
-      const mockRoles = [
-        { id: 'r-1', name: 'Clan Leader', color: 16766720, hoist: true, mentionable: true, permissions: '8' },
-        { id: 'r-2', name: 'Pro Member', color: 5793275, hoist: true, mentionable: true, permissions: '268437552' },
-      ];
-      const mockMembers = [
-        { user: { id: 'u-1', username: 'apex_sniper', global_name: 'ApexSniper ⚡', bot: false }, roles: ['r-1'] },
-        { user: { id: 'u-2', username: 'valkyrie_queen', global_name: 'ValkyrieQueen', bot: false }, roles: ['r-2'] },
-      ];
+      if (session.accessToken.startsWith('demo-token-')) {
+        const mockChannels = [
+          { id: 'cat-1', name: 'INFO & NEWS', type: 4 },
+          { id: 'ch-1', name: 'ankündigungen', type: 5, parent_id: 'cat-1', topic: 'Turnier-Updates' },
+          { id: 'cat-2', name: 'SQUAD CHATS', type: 4 },
+          { id: 'ch-2', name: 'allgemeiner-talk', type: 0, parent_id: 'cat-2', topic: 'Gaming Chat' },
+          { id: 'cat-3', name: 'VOICE LOBBIES', type: 4 },
+          { id: 'ch-3', name: 'Matchmaking Voice', type: 2, parent_id: 'cat-3', bitrate: 96000 },
+          { id: 'ch-4', name: 'High-Res Video Stream', type: 2, parent_id: 'cat-3', bitrate: 128000 },
+        ];
+        const mockRoles = [
+          { id: 'r-1', name: 'Clan Leader', color: 16766720, hoist: true, mentionable: true, permissions: '8' },
+          { id: 'r-2', name: 'Pro Member', color: 5793275, hoist: true, mentionable: true, permissions: '268437552' },
+        ];
+        const mockMembers = [
+          { user: { id: 'u-1', username: 'apex_sniper', global_name: 'ApexSniper ⚡', bot: false }, roles: ['r-1'] },
+          { user: { id: 'u-2', username: 'valkyrie_queen', global_name: 'ValkyrieQueen', bot: false }, roles: ['r-2'] },
+        ];
+
+        res.json({
+          botConfigured: true,
+          botInGuild: true,
+          botInviteUrl: buildBotInviteUrl(guildId),
+          canManage: true,
+          guild: { id: guildId, name: 'Apex Legends EU Champions', approximate_member_count: 342 },
+          channels: mockChannels,
+          roles: mockRoles,
+          members: mockMembers,
+        });
+        return;
+      }
+
+      if (!isValidSnowflake(guildId)) {
+        res.status(400).json({ error: 'Ungültige Server-ID.' });
+        return;
+      }
+
+      const userGuilds = await fetchUserGuilds(session.accessToken);
+      const membership = userGuilds.data?.find((g) => g.id === guildId);
+      if (!membership) {
+        res.status(403).json({ error: 'Kein Zugriff auf diesen Discord-Server.' });
+        return;
+      }
+
+      const botToken = getDiscordBotToken();
+      if (!botToken) {
+        res.json({
+          botConfigured: false,
+          botInGuild: false,
+          botInviteUrl: buildBotInviteUrl(guildId),
+          channels: [],
+          roles: [],
+          members: [],
+        });
+        return;
+      }
+
+      const [guildRes, channelsRes, rolesRes, membersRes] = await Promise.all([
+        discordFetch<Record<string, unknown>>(
+          `/guilds/${guildId}?with_counts=true`,
+          `Bot ${botToken}`
+        ),
+        discordFetch<Array<Record<string, unknown>>>(
+          `/guilds/${guildId}/channels`,
+          `Bot ${botToken}`
+        ),
+        discordFetch<Array<Record<string, unknown>>>(
+          `/guilds/${guildId}/roles`,
+          `Bot ${botToken}`
+        ),
+        discordFetch<Array<Record<string, unknown>>>(
+          `/guilds/${guildId}/members?limit=50`,
+          `Bot ${botToken}`
+        ),
+      ]);
+
+      if (!guildRes.ok) {
+        res.json({
+          botConfigured: true,
+          botInGuild: false,
+          botInviteUrl: buildBotInviteUrl(guildId),
+          channels: [],
+          roles: [],
+          members: [],
+        });
+        return;
+      }
 
       res.json({
         botConfigured: true,
         botInGuild: true,
         botInviteUrl: buildBotInviteUrl(guildId),
-        canManage: true,
-        guild: { id: guildId, name: 'Apex Legends EU Champions', approximate_member_count: 342 },
-        channels: mockChannels,
-        roles: mockRoles,
-        members: mockMembers,
+        canManage: hasManagePermission(membership.permissions, membership.owner),
+        guild: guildRes.data,
+        channels: channelsRes.ok && Array.isArray(channelsRes.data) ? channelsRes.data : [],
+        roles: rolesRes.ok && Array.isArray(rolesRes.data) ? rolesRes.data : [],
+        members: membersRes.ok && Array.isArray(membersRes.data) ? membersRes.data : [],
       });
-      return;
-    }
-
-    const userGuilds = await fetchUserGuilds(session.accessToken);
-    const membership = userGuilds.data?.find((g) => g.id === guildId);
-    if (!membership) {
-      res.status(403).json({ error: 'Kein Zugriff auf diesen Discord-Server.' });
-      return;
-    }
-
-    const botToken = getDiscordBotToken();
-    if (!botToken) {
-      res.json({
-        botConfigured: false,
-        botInGuild: false,
-        botInviteUrl: buildBotInviteUrl(guildId),
-        channels: [],
-        roles: [],
-        members: [],
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Server-Details konnten nicht geladen werden.',
       });
-      return;
     }
-
-    const [guildRes, channelsRes, rolesRes, membersRes] = await Promise.all([
-      discordFetch<Record<string, unknown>>(
-        `/guilds/${guildId}?with_counts=true`,
-        `Bot ${botToken}`
-      ),
-      discordFetch<Array<Record<string, unknown>>>(
-        `/guilds/${guildId}/channels`,
-        `Bot ${botToken}`
-      ),
-      discordFetch<Array<Record<string, unknown>>>(
-        `/guilds/${guildId}/roles`,
-        `Bot ${botToken}`
-      ),
-      discordFetch<Array<Record<string, unknown>>>(
-        `/guilds/${guildId}/members?limit=50`,
-        `Bot ${botToken}`
-      ),
-    ]);
-
-    if (!guildRes.ok) {
-      res.json({
-        botConfigured: true,
-        botInGuild: false,
-        botInviteUrl: buildBotInviteUrl(guildId),
-        channels: [],
-        roles: [],
-        members: [],
-      });
-      return;
-    }
-
-    res.json({
-      botConfigured: true,
-      botInGuild: true,
-      botInviteUrl: buildBotInviteUrl(guildId),
-      canManage: hasManagePermission(membership.permissions, membership.owner),
-      guild: guildRes.data,
-      channels: channelsRes.ok && Array.isArray(channelsRes.data) ? channelsRes.data : [],
-      roles: rolesRes.ok && Array.isArray(rolesRes.data) ? rolesRes.data : [],
-      members: membersRes.ok && Array.isArray(membersRes.data) ? membersRes.data : [],
-    });
   });
 
   // 7. Create Channel in Real Discord Guild
   app.post('/api/discord/guilds/:guildId/channels', async (req: Request, res: Response) => {
-    if (!isAllowedRequestOrigin(req.headers.origin, req)) {
-      res.status(403).json({ error: 'Forbidden origin' });
-      return;
-    }
-    const guildId = req.params['guildId'];
-    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getOAuthSession(sid);
-    if (!session) {
-      res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
-      return;
-    }
-
-    if (session.accessToken.startsWith('demo-token-')) {
-      const { name, type } = req.body as { name?: string; type?: number };
-      res.json({
-        channel: {
-          id: `ch-demo-${Date.now()}`,
-          name: name || 'neuer-kanal',
-          type: type || 0,
-          topic: 'Demo Kanal',
-        },
-      });
-      return;
-    }
-
-    const botToken = getDiscordBotToken();
-    if (!botToken) {
-      res.status(400).json({ error: 'DISCORD_BOT_TOKEN ist nicht konfiguriert.' });
-      return;
-    }
-
-    const userGuilds = await fetchUserGuilds(session.accessToken);
-    const membership = userGuilds.data?.find((g) => g.id === guildId);
-    if (!membership || !hasManagePermission(membership.permissions, membership.owner)) {
-      res.status(403).json({ error: 'Keine Berechtigung zum Verwalten von Kanälen auf diesem Server.' });
-      return;
-    }
-
-    const { name, type, topic, parent_id, nsfw, rate_limit_per_user } = req.body as {
-      name?: string;
-      type?: number;
-      topic?: string;
-      parent_id?: string | null;
-      nsfw?: boolean;
-      rate_limit_per_user?: number;
-    };
-
-    if (!name || typeof name !== 'string' || !name.trim()) {
-      res.status(400).json({ error: 'Kanalname erforderlich.' });
-      return;
-    }
-
-    const payload: Record<string, unknown> = {
-      name: name.trim().slice(0, 100),
-      type: typeof type === 'number' ? type : 0,
-    };
-    if (topic) payload.topic = String(topic).slice(0, 1024);
-    if (parent_id && isValidSnowflake(parent_id)) payload.parent_id = parent_id;
-    if (typeof nsfw === 'boolean') payload.nsfw = nsfw;
-    if (typeof rate_limit_per_user === 'number') {
-      payload.rate_limit_per_user = Math.max(0, Math.min(21600, rate_limit_per_user));
-    }
-
-    const result = await discordFetch<Record<string, unknown>>(
-      `/guilds/${guildId}/channels`,
-      `Bot ${botToken}`,
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
+    try {
+      if (!isAllowedRequestOrigin(req.headers.origin, req)) {
+        res.status(403).json({ error: 'Forbidden origin' });
+        return;
       }
-    );
+      const guildId = req.params['guildId'];
+      const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+      const session = getOAuthSession(sid);
+      if (!session) {
+        res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
+        return;
+      }
 
-    if (!result.ok) {
-      res.status(result.status).json({ error: result.errorText || 'Kanal konnte nicht erstellt werden.' });
-      return;
+      const { name, type, topic, parent_id, nsfw, rate_limit_per_user } = (req.body || {}) as {
+        name?: string;
+        type?: number;
+        topic?: string;
+        parent_id?: string | null;
+        nsfw?: boolean;
+        rate_limit_per_user?: number;
+      };
+
+      if (session.accessToken.startsWith('demo-token-')) {
+        res.json({
+          channel: {
+            id: `ch-demo-${Date.now()}`,
+            name: name || 'neuer-kanal',
+            type: type || 0,
+            topic: 'Demo Kanal',
+          },
+        });
+        return;
+      }
+
+      if (!isValidSnowflake(guildId)) {
+        res.status(400).json({ error: 'Ungültige Server-ID.' });
+        return;
+      }
+
+      const botToken = getDiscordBotToken();
+      if (!botToken) {
+        res.status(400).json({ error: 'DISCORD_BOT_TOKEN ist nicht konfiguriert.' });
+        return;
+      }
+
+      const userGuilds = await fetchUserGuilds(session.accessToken);
+      const membership = userGuilds.data?.find((g) => g.id === guildId);
+      if (!membership || !hasManagePermission(membership.permissions, membership.owner)) {
+        res.status(403).json({ error: 'Keine Berechtigung zum Verwalten von Kanälen auf diesem Server.' });
+        return;
+      }
+
+      if (!name || typeof name !== 'string' || !name.trim()) {
+        res.status(400).json({ error: 'Kanalname erforderlich.' });
+        return;
+      }
+
+      const payload: Record<string, unknown> = {
+        name: name.trim().slice(0, 100),
+        type: typeof type === 'number' ? type : 0,
+      };
+      if (topic) payload.topic = String(topic).slice(0, 1024);
+      if (parent_id && isValidSnowflake(parent_id)) payload.parent_id = parent_id;
+      if (typeof nsfw === 'boolean') payload.nsfw = nsfw;
+      if (typeof rate_limit_per_user === 'number') {
+        payload.rate_limit_per_user = Math.max(0, Math.min(21600, rate_limit_per_user));
+      }
+
+      const result = await discordFetch<Record<string, unknown>>(
+        `/guilds/${guildId}/channels`,
+        `Bot ${botToken}`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
+
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.errorText || 'Kanal konnte nicht erstellt werden.' });
+        return;
+      }
+      res.json({ channel: result.data });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Kanal konnte nicht erstellt werden.',
+      });
     }
-    res.json({ channel: result.data });
   });
 
   // 8. Delete Channel in Real Discord Guild
   app.delete('/api/discord/channels/:channelId', async (req: Request, res: Response) => {
-    if (!isAllowedRequestOrigin(req.headers.origin, req)) {
-      res.status(403).json({ error: 'Forbidden origin' });
-      return;
-    }
-    const channelId = req.params['channelId'];
-    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getOAuthSession(sid);
-    if (!session) {
-      res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
-      return;
-    }
+    try {
+      if (!isAllowedRequestOrigin(req.headers.origin, req)) {
+        res.status(403).json({ error: 'Forbidden origin' });
+        return;
+      }
+      const channelId = req.params['channelId'];
+      const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+      const session = getOAuthSession(sid);
+      if (!session) {
+        res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
+        return;
+      }
 
-    if (session.accessToken.startsWith('demo-token-')) {
+      if (session.accessToken.startsWith('demo-token-')) {
+        res.json({ ok: true });
+        return;
+      }
+
+      if (!isValidSnowflake(channelId)) {
+        res.status(400).json({ error: 'Ungültige Kanal-ID.' });
+        return;
+      }
+
+      const botToken = getDiscordBotToken();
+      if (!botToken) {
+        res.status(400).json({ error: 'DISCORD_BOT_TOKEN ist nicht konfiguriert.' });
+        return;
+      }
+
+      const chRes = await discordFetch<{ guild_id?: string }>(
+        `/channels/${channelId}`,
+        `Bot ${botToken}`
+      );
+      if (!chRes.ok || !chRes.data?.guild_id) {
+        res.status(chRes.status).json({ error: chRes.errorText || 'Kanal nicht gefunden.' });
+        return;
+      }
+
+      const userGuilds = await fetchUserGuilds(session.accessToken);
+      const membership = userGuilds.data?.find((g) => g.id === chRes.data?.guild_id);
+      if (!membership || !hasManagePermission(membership.permissions, membership.owner)) {
+        res.status(403).json({ error: 'Keine Berechtigung zum Löschen dieses Kanals.' });
+        return;
+      }
+
+      const delRes = await discordFetch<Record<string, unknown>>(
+        `/channels/${channelId}`,
+        `Bot ${botToken}`,
+        { method: 'DELETE' }
+      );
+      if (!delRes.ok) {
+        res.status(delRes.status).json({ error: delRes.errorText || 'Kanal konnte nicht gelöscht werden.' });
+        return;
+      }
       res.json({ ok: true });
-      return;
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Kanal konnte nicht gelöscht werden.',
+      });
     }
-
-    const botToken = getDiscordBotToken();
-    if (!botToken) {
-      res.status(400).json({ error: 'DISCORD_BOT_TOKEN ist nicht konfiguriert.' });
-      return;
-    }
-
-    const chRes = await discordFetch<{ guild_id?: string }>(
-      `/channels/${channelId}`,
-      `Bot ${botToken}`
-    );
-    if (!chRes.ok || !chRes.data?.guild_id) {
-      res.status(chRes.status).json({ error: chRes.errorText || 'Kanal nicht gefunden.' });
-      return;
-    }
-
-    const userGuilds = await fetchUserGuilds(session.accessToken);
-    const membership = userGuilds.data?.find((g) => g.id === chRes.data?.guild_id);
-    if (!membership || !hasManagePermission(membership.permissions, membership.owner)) {
-      res.status(403).json({ error: 'Keine Berechtigung zum Löschen dieses Kanals.' });
-      return;
-    }
-
-    const delRes = await discordFetch<Record<string, unknown>>(
-      `/channels/${channelId}`,
-      `Bot ${botToken}`,
-      { method: 'DELETE' }
-    );
-    if (!delRes.ok) {
-      res.status(delRes.status).json({ error: delRes.errorText || 'Kanal konnte nicht gelöscht werden.' });
-      return;
-    }
-    res.json({ ok: true });
   });
 
   // 9. Get & Post Messages in Real Discord Channel
   app.get('/api/discord/channels/:channelId/messages', async (req: Request, res: Response) => {
-    const channelId = req.params['channelId'];
-    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getOAuthSession(sid);
-    if (!session) {
-      res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
-      return;
-    }
+    try {
+      const channelId = req.params['channelId'];
+      const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+      const session = getOAuthSession(sid);
+      if (!session) {
+        res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
+        return;
+      }
 
-    if (session.accessToken.startsWith('demo-token-')) {
-      res.json({
-        messages: [
-          {
-            id: '992837465',
-            content: 'Willkommen im Demo-Modus! Alle Discord-Funktionen sind aktiv.',
-            timestamp: new Date().toISOString(),
-            author: { id: 'bot-1', username: 'StarYakBot', bot: true },
-          },
-        ],
+      if (session.accessToken.startsWith('demo-token-')) {
+        res.json({
+          messages: [
+            {
+              id: '992837465',
+              content: 'Willkommen im Demo-Modus! Alle Discord-Funktionen sind aktiv.',
+              timestamp: new Date().toISOString(),
+              author: { id: 'bot-1', username: 'StarYakBot', bot: true },
+            },
+          ],
+        });
+        return;
+      }
+
+      if (!isValidSnowflake(channelId)) {
+        res.status(400).json({ error: 'Ungültige Kanal-ID.' });
+        return;
+      }
+
+      const botToken = getDiscordBotToken();
+      if (!botToken) {
+        res.status(400).json({ error: 'DISCORD_BOT_TOKEN ist nicht konfiguriert.' });
+        return;
+      }
+
+      const chRes = await discordFetch<{ guild_id?: string }>(
+        `/channels/${channelId}`,
+        `Bot ${botToken}`
+      );
+      if (!chRes.ok || !chRes.data?.guild_id) {
+        res.status(chRes.status).json({ error: chRes.errorText || 'Kanal nicht gefunden.' });
+        return;
+      }
+      const userGuilds = await fetchUserGuilds(session.accessToken);
+      if (!userGuilds.data?.some((g) => g.id === chRes.data?.guild_id)) {
+        res.status(403).json({ error: 'Kein Zugriff auf diesen Kanal.' });
+        return;
+      }
+
+      const msgRes = await discordFetch<Array<Record<string, unknown>>>(
+        `/channels/${channelId}/messages?limit=40`,
+        `Bot ${botToken}`
+      );
+      if (!msgRes.ok) {
+        res.status(msgRes.status).json({ error: msgRes.errorText || 'Nachrichten nicht abrufbar.' });
+        return;
+      }
+      res.json({ messages: msgRes.data || [] });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Nachrichten konnten nicht geladen werden.',
       });
-      return;
     }
-
-    const botToken = getDiscordBotToken();
-    if (!botToken) {
-      res.status(400).json({ error: 'DISCORD_BOT_TOKEN ist nicht konfiguriert.' });
-      return;
-    }
-
-    const chRes = await discordFetch<{ guild_id?: string }>(
-      `/channels/${channelId}`,
-      `Bot ${botToken}`
-    );
-    if (!chRes.ok || !chRes.data?.guild_id) {
-      res.status(chRes.status).json({ error: chRes.errorText || 'Kanal nicht gefunden.' });
-      return;
-    }
-    const userGuilds = await fetchUserGuilds(session.accessToken);
-    if (!userGuilds.data?.some((g) => g.id === chRes.data?.guild_id)) {
-      res.status(403).json({ error: 'Kein Zugriff auf diesen Kanal.' });
-      return;
-    }
-
-    const msgRes = await discordFetch<Array<Record<string, unknown>>>(
-      `/channels/${channelId}/messages?limit=40`,
-      `Bot ${botToken}`
-    );
-    if (!msgRes.ok) {
-      res.status(msgRes.status).json({ error: msgRes.errorText || 'Nachrichten nicht abrufbar.' });
-      return;
-    }
-    res.json({ messages: msgRes.data || [] });
   });
 
   app.post('/api/discord/channels/:channelId/messages', async (req: Request, res: Response) => {
-    if (!isAllowedRequestOrigin(req.headers.origin, req)) {
-      res.status(403).json({ error: 'Forbidden origin' });
-      return;
-    }
-    const channelId = req.params['channelId'];
-    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getOAuthSession(sid);
-    if (!session) {
-      res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
-      return;
-    }
-
-    const { content } = req.body as { content?: string };
-    if (!content || typeof content !== 'string' || !content.trim()) {
-      res.status(400).json({ error: 'Nachrichtentext fehlt.' });
-      return;
-    }
-
-    if (session.accessToken.startsWith('demo-token-')) {
-      res.json({
-        message: {
-          id: `msg-${Date.now()}`,
-          content: content.trim(),
-          timestamp: new Date().toISOString(),
-          author: { id: session.user?.id || 'demo', username: session.user?.username || 'gamer', bot: false },
-        },
-      });
-      return;
-    }
-
-    const botToken = getDiscordBotToken();
-    if (!botToken) {
-      res.status(400).json({ error: 'DISCORD_BOT_TOKEN ist nicht konfiguriert.' });
-      return;
-    }
-
-    const chRes = await discordFetch<{ guild_id?: string }>(
-      `/channels/${channelId}`,
-      `Bot ${botToken}`
-    );
-    if (!chRes.ok || !chRes.data?.guild_id) {
-      res.status(chRes.status).json({ error: chRes.errorText || 'Kanal nicht gefunden.' });
-      return;
-    }
-    const userGuilds = await fetchUserGuilds(session.accessToken);
-    if (!userGuilds.data?.some((g) => g.id === chRes.data?.guild_id)) {
-      res.status(403).json({ error: 'Kein Zugriff auf diesen Kanal.' });
-      return;
-    }
-
-    const senderLabel = session.user?.global_name || session.user?.username || 'StarYak';
-    const postRes = await discordFetch<Record<string, unknown>>(
-      `/channels/${channelId}/messages`,
-      `Bot ${botToken}`,
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          content: `[${senderLabel}] ${content.trim().slice(0, 1900)}`,
-        }),
+    try {
+      if (!isAllowedRequestOrigin(req.headers.origin, req)) {
+        res.status(403).json({ error: 'Forbidden origin' });
+        return;
       }
-    );
+      const channelId = req.params['channelId'];
+      const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+      const session = getOAuthSession(sid);
+      if (!session) {
+        res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
+        return;
+      }
 
-    if (!postRes.ok) {
-      res.status(postRes.status).json({ error: postRes.errorText || 'Nachricht konnte nicht gesendet werden.' });
-      return;
+      const { content } = (req.body || {}) as { content?: string };
+      if (!content || typeof content !== 'string' || !content.trim()) {
+        res.status(400).json({ error: 'Nachrichtentext fehlt.' });
+        return;
+      }
+
+      if (session.accessToken.startsWith('demo-token-')) {
+        res.json({
+          message: {
+            id: `msg-${Date.now()}`,
+            content: content.trim(),
+            timestamp: new Date().toISOString(),
+            author: { id: session.user?.id || 'demo', username: session.user?.username || 'gamer', bot: false },
+          },
+        });
+        return;
+      }
+
+      if (!isValidSnowflake(channelId)) {
+        res.status(400).json({ error: 'Ungültige Kanal-ID.' });
+        return;
+      }
+
+      const botToken = getDiscordBotToken();
+      if (!botToken) {
+        res.status(400).json({ error: 'DISCORD_BOT_TOKEN ist nicht konfiguriert.' });
+        return;
+      }
+
+      const chRes = await discordFetch<{ guild_id?: string }>(
+        `/channels/${channelId}`,
+        `Bot ${botToken}`
+      );
+      if (!chRes.ok || !chRes.data?.guild_id) {
+        res.status(chRes.status).json({ error: chRes.errorText || 'Kanal nicht gefunden.' });
+        return;
+      }
+      const userGuilds = await fetchUserGuilds(session.accessToken);
+      if (!userGuilds.data?.some((g) => g.id === chRes.data?.guild_id)) {
+        res.status(403).json({ error: 'Kein Zugriff auf diesen Kanal.' });
+        return;
+      }
+
+      const senderLabel = session.user?.global_name || session.user?.username || 'StarYak';
+      const postRes = await discordFetch<Record<string, unknown>>(
+        `/channels/${channelId}/messages`,
+        `Bot ${botToken}`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            content: `[${senderLabel}] ${content.trim().slice(0, 1900)}`,
+          }),
+        }
+      );
+
+      if (!postRes.ok) {
+        res.status(postRes.status).json({ error: postRes.errorText || 'Nachricht konnte nicht gesendet werden.' });
+        return;
+      }
+      res.json({ message: postRes.data });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Nachricht konnte nicht gesendet werden.',
+      });
     }
-    res.json({ message: postRes.data });
   });
 
   // 10. Create Discord Invite Link for Channel
   app.post('/api/discord/channels/:channelId/invites', async (req: Request, res: Response) => {
-    if (!isAllowedRequestOrigin(req.headers.origin, req)) {
-      res.status(403).json({ error: 'Forbidden origin' });
-      return;
-    }
-    const channelId = req.params['channelId'];
-    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getOAuthSession(sid);
-    if (!session) {
-      res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
-      return;
-    }
-
-    if (session.accessToken.startsWith('demo-token-')) {
-      const code = 'staryak-demo-invite-2026';
-      res.json({ code, url: `https://discord.gg/${code}` });
-      return;
-    }
-
-    const botToken = getDiscordBotToken();
-    if (!botToken) {
-      res.status(400).json({ error: 'DISCORD_BOT_TOKEN ist nicht konfiguriert.' });
-      return;
-    }
-
-    const chRes = await discordFetch<{ guild_id?: string }>(
-      `/channels/${channelId}`,
-      `Bot ${botToken}`
-    );
-    if (!chRes.ok || !chRes.data?.guild_id) {
-      res.status(chRes.status).json({ error: chRes.errorText || 'Kanal nicht gefunden.' });
-      return;
-    }
-    const userGuilds = await fetchUserGuilds(session.accessToken);
-    if (!userGuilds.data?.some((g) => g.id === chRes.data?.guild_id)) {
-      res.status(403).json({ error: 'Kein Zugriff auf diesen Kanal.' });
-      return;
-    }
-
-    const inviteRes = await discordFetch<{ code: string; max_age: number; max_uses: number }>(
-      `/channels/${channelId}/invites`,
-      `Bot ${botToken}`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ max_age: 86400, max_uses: 0, unique: true }),
+    try {
+      if (!isAllowedRequestOrigin(req.headers.origin, req)) {
+        res.status(403).json({ error: 'Forbidden origin' });
+        return;
       }
-    );
+      const channelId = req.params['channelId'];
+      const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+      const session = getOAuthSession(sid);
+      if (!session) {
+        res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
+        return;
+      }
 
-    if (!inviteRes.ok || !inviteRes.data) {
-      res.status(inviteRes.status).json({ error: inviteRes.errorText || 'Einladung fehlgeschlagen.' });
-      return;
+      if (session.accessToken.startsWith('demo-token-')) {
+        const code = 'staryak-demo-invite-2026';
+        res.json({ code, url: `https://discord.gg/${code}` });
+        return;
+      }
+
+      if (!isValidSnowflake(channelId)) {
+        res.status(400).json({ error: 'Ungültige Kanal-ID.' });
+        return;
+      }
+
+      const botToken = getDiscordBotToken();
+      if (!botToken) {
+        res.status(400).json({ error: 'DISCORD_BOT_TOKEN ist nicht konfiguriert.' });
+        return;
+      }
+
+      const chRes = await discordFetch<{ guild_id?: string }>(
+        `/channels/${channelId}`,
+        `Bot ${botToken}`
+      );
+      if (!chRes.ok || !chRes.data?.guild_id) {
+        res.status(chRes.status).json({ error: chRes.errorText || 'Kanal nicht gefunden.' });
+        return;
+      }
+      const userGuilds = await fetchUserGuilds(session.accessToken);
+      if (!userGuilds.data?.some((g) => g.id === chRes.data?.guild_id)) {
+        res.status(403).json({ error: 'Kein Zugriff auf diesen Kanal.' });
+        return;
+      }
+
+      const inviteRes = await discordFetch<{ code: string; max_age: number; max_uses: number }>(
+        `/channels/${channelId}/invites`,
+        `Bot ${botToken}`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ max_age: 86400, max_uses: 0, unique: true }),
+        }
+      );
+
+      if (!inviteRes.ok || !inviteRes.data) {
+        res.status(inviteRes.status).json({ error: inviteRes.errorText || 'Einladung fehlgeschlagen.' });
+        return;
+      }
+      res.json({
+        code: inviteRes.data.code,
+        url: `https://discord.gg/${inviteRes.data.code}`,
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Einladung konnte nicht erstellt werden.',
+      });
     }
-    res.json({
-      code: inviteRes.data.code,
-      url: `https://discord.gg/${inviteRes.data.code}`,
-    });
   });
 
   // 11. Create Role in Real Discord Guild
   app.post('/api/discord/guilds/:guildId/roles', async (req: Request, res: Response) => {
-    if (!isAllowedRequestOrigin(req.headers.origin, req)) {
-      res.status(403).json({ error: 'Forbidden origin' });
-      return;
-    }
-    const guildId = req.params['guildId'];
-    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getOAuthSession(sid);
-    if (!session) {
-      res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
-      return;
-    }
-
-    if (session.accessToken.startsWith('demo-token-')) {
-      const { name, color } = req.body as { name?: string; color?: number };
-      res.json({
-        role: {
-          id: `role-demo-${Date.now()}`,
-          name: name || 'Neue Rolle',
-          color: color || 0x5865f2,
-          hoist: true,
-          mentionable: true,
-        },
-      });
-      return;
-    }
-
-    const botToken = getDiscordBotToken();
-    if (!botToken) {
-      res.status(400).json({ error: 'DISCORD_BOT_TOKEN ist nicht konfiguriert.' });
-      return;
-    }
-
-    const userGuilds = await fetchUserGuilds(session.accessToken);
-    const membership = userGuilds.data?.find((g) => g.id === guildId);
-    if (!membership || !hasManagePermission(membership.permissions, membership.owner)) {
-      res.status(403).json({ error: 'Keine Berechtigung zum Erstellen von Rollen.' });
-      return;
-    }
-
-    const { name, color } = req.body as { name?: string; color?: number };
-    if (!name || typeof name !== 'string' || !name.trim()) {
-      res.status(400).json({ error: 'Rollenname fehlt.' });
-      return;
-    }
-
-    const roleRes = await discordFetch<Record<string, unknown>>(
-      `/guilds/${guildId}/roles`,
-      `Bot ${botToken}`,
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          name: name.trim().slice(0, 80),
-          color: typeof color === 'number' ? color : 0x5865f2,
-          hoist: true,
-          mentionable: true,
-        }),
+    try {
+      if (!isAllowedRequestOrigin(req.headers.origin, req)) {
+        res.status(403).json({ error: 'Forbidden origin' });
+        return;
       }
-    );
+      const guildId = req.params['guildId'];
+      const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+      const session = getOAuthSession(sid);
+      if (!session) {
+        res.status(401).json({ error: 'Nicht mit Discord verbunden.' });
+        return;
+      }
 
-    if (!roleRes.ok) {
-      res.status(roleRes.status).json({ error: roleRes.errorText || 'Rolle konnte nicht erstellt werden.' });
-      return;
+      const { name, color } = (req.body || {}) as { name?: string; color?: number };
+
+      if (session.accessToken.startsWith('demo-token-')) {
+        res.json({
+          role: {
+            id: `role-demo-${Date.now()}`,
+            name: name || 'Neue Rolle',
+            color: color || 0x5865f2,
+            hoist: true,
+            mentionable: true,
+          },
+        });
+        return;
+      }
+
+      if (!isValidSnowflake(guildId)) {
+        res.status(400).json({ error: 'Ungültige Server-ID.' });
+        return;
+      }
+
+      const botToken = getDiscordBotToken();
+      if (!botToken) {
+        res.status(400).json({ error: 'DISCORD_BOT_TOKEN ist nicht konfiguriert.' });
+        return;
+      }
+
+      const userGuilds = await fetchUserGuilds(session.accessToken);
+      const membership = userGuilds.data?.find((g) => g.id === guildId);
+      if (!membership || !hasManagePermission(membership.permissions, membership.owner)) {
+        res.status(403).json({ error: 'Keine Berechtigung zum Erstellen von Rollen.' });
+        return;
+      }
+
+      if (!name || typeof name !== 'string' || !name.trim()) {
+        res.status(400).json({ error: 'Rollenname fehlt.' });
+        return;
+      }
+
+      const roleRes = await discordFetch<Record<string, unknown>>(
+        `/guilds/${guildId}/roles`,
+        `Bot ${botToken}`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            name: name.trim().slice(0, 80),
+            color: typeof color === 'number' ? color : 0x5865f2,
+            hoist: true,
+            mentionable: true,
+          }),
+        }
+      );
+
+      if (!roleRes.ok) {
+        res.status(roleRes.status).json({ error: roleRes.errorText || 'Rolle konnte nicht erstellt werden.' });
+        return;
+      }
+      res.json({ role: roleRes.data });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Rolle konnte nicht erstellt werden.',
+      });
     }
-    res.json({ role: roleRes.data });
   });
 }

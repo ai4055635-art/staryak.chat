@@ -3,8 +3,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { calculateExactAge, isDisposableEmail } from '../src/utils/ageAndEmail';
-import { getAppUrl } from './oauthHelpers';
+import { calculateExactAge, isDisposableEmail } from '../src/utils/ageAndEmail.ts';
+import { getAppUrl } from './oauthHelpers.ts';
 
 export interface ApiRequestLike {
   method?: string;
@@ -48,16 +48,74 @@ function pruneOtpState(now = Date.now()) {
 
 let firebaseAuthOnlyApp: ReturnType<typeof initializeApp> | null = null;
 
-function getFirebaseProjectId(): string {
+function getFirebaseConfig(): { projectId: string; firestoreDatabaseId: string } {
   try {
     const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
     const raw = fs.readFileSync(configPath, 'utf8');
-    const parsed = JSON.parse(raw) as { projectId?: string };
-    if (parsed.projectId) return parsed.projectId;
+    const parsed = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
+    return {
+      projectId: parsed.projectId || process.env.FIREBASE_PROJECT_ID || 'gen-lang-client-0455312612',
+      firestoreDatabaseId:
+        parsed.firestoreDatabaseId ||
+        process.env.FIRESTORE_DATABASE_ID ||
+        '(default)',
+    };
   } catch {
-    // Fallback to env var if running in isolated serverless directory
+    return {
+      projectId: process.env.FIREBASE_PROJECT_ID || 'gen-lang-client-0455312612',
+      firestoreDatabaseId: process.env.FIRESTORE_DATABASE_ID || '(default)',
+    };
   }
-  return process.env.FIREBASE_PROJECT_ID || 'gen-lang-client-0455312612';
+}
+
+function getFirebaseProjectId(): string {
+  return getFirebaseConfig().projectId;
+}
+
+async function fetchParentTokenFromFirestoreRest(
+  token: string
+): Promise<ParentConsentTokenRecord | null> {
+  if (!/^[a-zA-Z0-9_\-]{32,128}$/.test(token)) return null;
+  try {
+    const { projectId, firestoreDatabaseId } = getFirebaseConfig();
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      projectId
+    )}/databases/${encodeURIComponent(
+      firestoreDatabaseId
+    )}/documents/parent_tokens/${encodeURIComponent(token)}`;
+    const resp = await fetch(url);
+    if (!resp.ok) return null;
+    const docJson = (await resp.json().catch(() => null)) as {
+      fields?: Record<
+        string,
+        { stringValue?: string; integerValue?: string; doubleValue?: number; booleanValue?: boolean }
+      >;
+    } | null;
+    const fields = docJson?.fields;
+    if (!fields) return null;
+
+    const readStr = (k: string) => fields[k]?.stringValue || '';
+    const readNum = (k: string) =>
+      Number(fields[k]?.integerValue ?? fields[k]?.doubleValue ?? 0) || 0;
+    const readBool = (k: string) => Boolean(fields[k]?.booleanValue);
+
+    const decisionRaw = readStr('decision');
+    return {
+      token: readStr('token') || token,
+      userId: readStr('userId'),
+      childName: readStr('childName') || 'Dein Kind',
+      childUsername: readStr('childUsername') || 'user',
+      parentEmail: readStr('parentEmail'),
+      createdAt: readNum('createdAt'),
+      expiresAt: readNum('expiresAt'),
+      used: readBool('used'),
+      decision:
+        decisionRaw === 'approved' || decisionRaw === 'rejected' ? decisionRaw : undefined,
+      decidedAt: readNum('decidedAt') || undefined,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function getFirebaseTokenVerifier() {
@@ -214,16 +272,17 @@ export async function handleSendParentalOtp(
   req: ApiRequestLike,
   res: ApiResponseLike
 ): Promise<void> {
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'Method not allowed' });
-    return;
-  }
+  try {
+    if (req.method !== 'POST') {
+      res.status(405).json({ error: 'Method not allowed' });
+      return;
+    }
 
-  const caller = await verifyBearerFirebaseToken(req);
-  if (!caller) {
-    res.status(401).json({ error: 'Authentifizierung erforderlich.' });
-    return;
-  }
+    const caller = await verifyBearerFirebaseToken(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Authentifizierung erforderlich.' });
+      return;
+    }
 
   const body = (req.body || {}) as {
     childUsername?: unknown;
@@ -307,6 +366,12 @@ export async function handleSendParentalOtp(
       text,
     },
   });
+  } catch (err) {
+    res.status(500).json({
+      sent: false,
+      error: err instanceof Error ? err.message : 'OTP konnte nicht erstellt werden.',
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -316,16 +381,17 @@ export async function handleVerifyParentalOtp(
   req: ApiRequestLike,
   res: ApiResponseLike
 ): Promise<void> {
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'Method not allowed' });
-    return;
-  }
+  try {
+    if (req.method !== 'POST') {
+      res.status(405).json({ error: 'Method not allowed' });
+      return;
+    }
 
-  const caller = await verifyBearerFirebaseToken(req);
-  if (!caller) {
-    res.status(401).json({ error: 'Authentifizierung erforderlich.' });
-    return;
-  }
+    const caller = await verifyBearerFirebaseToken(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Authentifizierung erforderlich.' });
+      return;
+    }
 
   const body = (req.body || {}) as {
     otp?: unknown;
@@ -436,6 +502,12 @@ export async function handleVerifyParentalOtp(
     parentVerificationId: verificationId,
     verifiedAt,
   });
+  } catch (err) {
+    res.status(500).json({
+      verified: false,
+      error: err instanceof Error ? err.message : 'OTP-Prüfung fehlgeschlagen.',
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -541,16 +613,17 @@ export async function handleSendParentConsentLink(
   req: ApiRequestLike,
   res: ApiResponseLike
 ): Promise<void> {
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'Method not allowed' });
-    return;
-  }
+  try {
+    if (req.method !== 'POST') {
+      res.status(405).json({ error: 'Method not allowed' });
+      return;
+    }
 
-  const caller = await verifyBearerFirebaseToken(req);
-  if (!caller) {
-    res.status(401).json({ error: 'Authentifizierung erforderlich.' });
-    return;
-  }
+    const caller = await verifyBearerFirebaseToken(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Authentifizierung erforderlich.' });
+      return;
+    }
 
   const body = (req.body || {}) as {
     childUsername?: string;
@@ -617,6 +690,12 @@ export async function handleSendParentConsentLink(
       text,
     },
   });
+  } catch (err) {
+    res.status(500).json({
+      sent: false,
+      error: err instanceof Error ? err.message : 'Eltern-Link konnte nicht erstellt werden.',
+    });
+  }
 }
 
 // 4. GET /api/parental/token-info?token=...
@@ -624,43 +703,58 @@ export async function handleGetParentTokenInfo(
   req: ApiRequestLike,
   res: ApiResponseLike
 ): Promise<void> {
-  const token = String(req.query?.['token'] || '').trim();
-  if (!token) {
-    res.status(400).json({ valid: false, error: 'Kein Bestätigungstoken übermittelt.' });
-    return;
-  }
+  try {
+    const token = String(req.query?.['token'] || '').trim();
+    if (!token) {
+      res.status(400).json({ valid: false, error: 'Kein Bestätigungstoken übermittelt.' });
+      return;
+    }
 
-  const record = parentTokensMap.get(token);
-  if (!record) {
-    res.status(404).json({ valid: false, error: 'Ungültiger oder abgelaufener Bestätigungslink.' });
-    return;
-  }
+    let record = parentTokensMap.get(token);
+    if (!record) {
+      const fromFs = await fetchParentTokenFromFirestoreRest(token);
+      if (fromFs) {
+        record = fromFs;
+        parentTokensMap.set(token, fromFs);
+      }
+    }
 
-  if (Date.now() > record.expiresAt) {
-    res.status(410).json({
-      valid: false,
-      expired: true,
-      error: 'Dieser Bestätigungslink ist nach 7 Tagen abgelaufen. Das unbestätigte Konto wurde gelöscht.',
+    if (!record) {
+      res.status(404).json({ valid: false, error: 'Ungültiger oder abgelaufener Bestätigungslink.' });
+      return;
+    }
+
+    if (record.expiresAt && Date.now() > record.expiresAt) {
+      res.status(410).json({
+        valid: false,
+        expired: true,
+        error: 'Dieser Bestätigungslink ist nach 7 Tagen abgelaufen. Das unbestätigte Konto wurde gelöscht.',
+      });
+      return;
+    }
+
+    if (record.used) {
+      res.status(409).json({
+        valid: false,
+        used: true,
+        decision: record.decision,
+        error: 'Über diesen Bestätigungslink wurde bereits entschieden.',
+      });
+      return;
+    }
+
+    // Returns ONLY child display name, as required by the spec
+    res.status(200).json({
+      valid: true,
+      childName: record.childName,
+      expiresAt: record.expiresAt,
     });
-    return;
-  }
-
-  if (record.used) {
-    res.status(409).json({
+  } catch (err) {
+    res.status(500).json({
       valid: false,
-      used: true,
-      decision: record.decision,
-      error: 'Über diesen Bestätigungslink wurde bereits entschieden.',
+      error: err instanceof Error ? err.message : 'Token-Prüfung fehlgeschlagen.',
     });
-    return;
   }
-
-  // Returns ONLY child display name, as required by the spec
-  res.status(200).json({
-    valid: true,
-    childName: record.childName,
-    expiresAt: record.expiresAt,
-  });
 }
 
 // 5. POST /api/parental/respond-link
@@ -668,56 +762,76 @@ export async function handleRespondParentToken(
   req: ApiRequestLike,
   res: ApiResponseLike
 ): Promise<void> {
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'Method not allowed' });
-    return;
+  try {
+    if (req.method !== 'POST') {
+      res.status(405).json({ error: 'Method not allowed' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      token?: string;
+      decision?: 'approved' | 'rejected';
+    };
+
+    const token = String(body.token || '').trim();
+    const decision = body.decision;
+
+    if (!token || (decision !== 'approved' && decision !== 'rejected')) {
+      res.status(400).json({ error: 'Ungültige Anfrage (token und decision: approved|rejected erforderlich).' });
+      return;
+    }
+
+    let record = parentTokensMap.get(token);
+    if (!record) {
+      const fromFs = await fetchParentTokenFromFirestoreRest(token);
+      if (fromFs) {
+        record = fromFs;
+      }
+    }
+
+    if (!record) {
+      res.status(404).json({ error: 'Bestätigungslink nicht gefunden oder abgelaufen.' });
+      return;
+    }
+
+    if (record.expiresAt && Date.now() > record.expiresAt) {
+      res.status(410).json({ error: 'Der Bestätigungslink ist nach 7 Tagen abgelaufen.' });
+      return;
+    }
+
+    if (record.used) {
+      res.status(200).json({
+        ok: true,
+        decision: record.decision || decision,
+        childName: record.childName,
+        termsVersion: '2026.1',
+        verifiedAt: record.decidedAt || Date.now(),
+      });
+      return;
+    }
+
+    record.used = true;
+    record.decision = decision;
+    record.decidedAt = Date.now();
+    // Clear parent email address immediately upon decision
+    record.parentEmail = '';
+
+    parentTokensMap.set(token, record);
+    persistParentTokens();
+
+    res.status(200).json({
+      ok: true,
+      decision,
+      childName: record.childName,
+      termsVersion: '2026.1',
+      verifiedAt: record.decidedAt,
+    });
+  } catch (err) {
+    res.status(500).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Bestätigung konnte nicht verarbeitet werden.',
+    });
   }
-
-  const body = (req.body || {}) as {
-    token?: string;
-    decision?: 'approved' | 'rejected';
-  };
-
-  const token = String(body.token || '').trim();
-  const decision = body.decision;
-
-  if (!token || (decision !== 'approved' && decision !== 'rejected')) {
-    res.status(400).json({ error: 'Ungültige Anfrage (token und decision: approved|rejected erforderlich).' });
-    return;
-  }
-
-  const record = parentTokensMap.get(token);
-  if (!record) {
-    res.status(404).json({ error: 'Bestätigungslink nicht gefunden oder abgelaufen.' });
-    return;
-  }
-
-  if (Date.now() > record.expiresAt) {
-    res.status(410).json({ error: 'Der Bestätigungslink ist nach 7 Tagen abgelaufen.' });
-    return;
-  }
-
-  if (record.used) {
-    res.status(409).json({ error: 'Über diesen Bestätigungslink wurde bereits entschieden.' });
-    return;
-  }
-
-  record.used = true;
-  record.decision = decision;
-  record.decidedAt = Date.now();
-  // Clear parent email address immediately upon decision
-  record.parentEmail = '';
-
-  parentTokensMap.set(token, record);
-  persistParentTokens();
-
-  res.status(200).json({
-    ok: true,
-    decision,
-    childName: record.childName,
-    termsVersion: '2026.1',
-    verifiedAt: record.decidedAt,
-  });
 }
 
 // 6. GET /api/parental/check-status (authenticated child caller)
@@ -725,48 +839,55 @@ export async function handleCheckConsentStatus(
   req: ApiRequestLike,
   res: ApiResponseLike
 ): Promise<void> {
-  const caller = await verifyBearerFirebaseToken(req);
-  if (!caller) {
-    res.status(401).json({ error: 'Authentifizierung erforderlich.' });
-    return;
-  }
+  try {
+    const caller = await verifyBearerFirebaseToken(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Authentifizierung erforderlich.' });
+      return;
+    }
 
-  let latest: ParentConsentTokenRecord | null = null;
-  for (const item of parentTokensMap.values()) {
-    if (item.userId === caller.uid) {
-      if (!latest || item.createdAt > latest.createdAt) {
-        latest = item;
+    let latest: ParentConsentTokenRecord | null = null;
+    for (const item of parentTokensMap.values()) {
+      if (item.userId === caller.uid) {
+        if (!latest || item.createdAt > latest.createdAt) {
+          latest = item;
+        }
       }
     }
-  }
 
-  if (!latest) {
-    res.json({ status: 'unknown' });
-    return;
-  }
-
-  if (Date.now() > latest.expiresAt && !latest.used) {
-    res.json({ status: 'expired_deleted' });
-    return;
-  }
-
-  if (latest.used) {
-    if (latest.decision === 'approved') {
-      res.json({
-        status: 'approved',
-        termsVersion: '2026.1',
-        verifiedAt: latest.decidedAt || Date.now(),
-      });
+    if (!latest) {
+      res.json({ status: 'unknown' });
       return;
     }
-    if (latest.decision === 'rejected') {
-      res.json({ status: 'rejected' });
+
+    if (Date.now() > latest.expiresAt && !latest.used) {
+      res.json({ status: 'expired_deleted' });
       return;
     }
-  }
 
-  res.json({
-    status: 'waiting_for_parent',
-    expiresAt: latest.expiresAt,
-  });
+    if (latest.used) {
+      if (latest.decision === 'approved') {
+        res.json({
+          status: 'approved',
+          termsVersion: '2026.1',
+          verifiedAt: latest.decidedAt || Date.now(),
+        });
+        return;
+      }
+      if (latest.decision === 'rejected') {
+        res.json({ status: 'rejected' });
+        return;
+      }
+    }
+
+    res.json({
+      status: 'waiting_for_parent',
+      expiresAt: latest.expiresAt,
+    });
+  } catch (err) {
+    res.status(500).json({
+      status: 'unknown',
+      error: err instanceof Error ? err.message : 'Status konnte nicht geprüft werden.',
+    });
+  }
 }

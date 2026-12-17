@@ -41,8 +41,10 @@ import {
   importEncryptedBackup,
 } from '../utils/staryakUtils';
 import {
+  areFreshdeskFunctionsKnownUnavailable,
   fetchMyFreshdeskProfile,
   isFunctionsUnavailableError,
+  resetFreshdeskFunctionsAvailability,
   saveMyFreshdeskProfile,
   sendSupportMessageToFreshdesk,
 } from '../services/freshdeskFunctions';
@@ -869,7 +871,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [address, setAddress] = useState('');
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileSaving, setProfileSaving] = useState(false);
-  const [freshdeskAvailable, setFreshdeskAvailable] = useState(true);
+  const [freshdeskAvailable, setFreshdeskAvailable] = useState(
+    () => !areFreshdeskFunctionsKnownUnavailable()
+  );
   const [backupPass, setBackupPass] = useState('');
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [emailVerified, setEmailVerified] = useState<boolean>(false);
@@ -879,6 +883,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const loadLiveFreshdeskProfile = async (explicit = false) => {
     if (!cloudUser) return;
+    if (!explicit && areFreshdeskFunctionsKnownUnavailable()) {
+      setFreshdeskAvailable(false);
+      return;
+    }
+    if (explicit) {
+      resetFreshdeskFunctionsAvailability();
+    }
     setProfileLoading(true);
     try {
       const live = await fetchMyFreshdeskProfile();
@@ -2003,10 +2014,32 @@ export const SupportSecurityModal: React.FC<SupportSecurityModalProps> = ({
     setSending(true);
     try {
       const formatted = `[${topic}] ${message.trim()}`;
-      await sendSupportMessageToFreshdesk(formatted);
+      if (!areFreshdeskFunctionsKnownUnavailable()) {
+        try {
+          await sendSupportMessageToFreshdesk(formatted);
+          setFeedback({
+            ok: true,
+            text: 'Deine Nachricht wurde direkt an den StarYak Support gesendet. Antworten erscheinen im Support-Chat.',
+          });
+          setMessage('');
+          return;
+        } catch (fdErr) {
+          if (!isFunctionsUnavailableError(fdErr)) {
+            throw fdErr;
+          }
+        }
+      }
+
+      await queueFirebaseTriggerEmail({
+        toEmail: 'support@sseasum.eu',
+        subject: supportSubject,
+        bodyText: supportBody,
+        senderName: username ? `@${username}` : 'StarYak Nutzer',
+        replyTo: replyEmail.trim() || userEmail || undefined,
+      });
       setFeedback({
         ok: true,
-        text: 'Deine Nachricht wurde direkt an den StarYak Support gesendet. Antworten erscheinen im Support-Chat.',
+        text: 'Deine Support-Anfrage wurde über Firebase an support@sseasum.eu übermittelt.',
       });
       setMessage('');
     } catch (err) {

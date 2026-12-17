@@ -53,11 +53,13 @@ import {
   updateUsernameInFirestore,
 } from './services/firestoreSync';
 import {
+  queueFirebaseTriggerEmail,
   sendFirebasePasswordReset,
   sendFirebaseVerificationEmail,
 } from './services/firebaseEmail';
 import {
   SUPPORT_CHAT_ID,
+  areFreshdeskFunctionsKnownUnavailable,
   fetchFreshdeskChatHistory,
   isFunctionsUnavailableError,
   sendSupportMessageToFreshdesk,
@@ -420,6 +422,17 @@ export default function App() {
   // Load ticket conversation history from Freshdesk via getChatHistory when opening Support Chat
   useEffect(() => {
     if (!authReady || !firebaseUser || activeChatId !== SUPPORT_CHAT_ID) return;
+    if (areFreshdeskFunctionsKnownUnavailable()) {
+      setStore((prev) => ({
+        ...prev,
+        chats: ensureSupportThread(prev.chats).map((c) =>
+          c.id === SUPPORT_CHAT_ID
+            ? { ...c, statusText: 'Support per E-Mail (support@sseasum.eu)' }
+            : c
+        ),
+      }));
+      return;
+    }
     let cancelled = false;
 
     const loadHistory = async () => {
@@ -998,6 +1011,41 @@ export default function App() {
         notify('Bitte melde dich an, um dem Support zu schreiben.');
         return;
       }
+      const sendSupportViaEmailFallback = () => {
+        const p = storeRef.current.profile;
+        return queueFirebaseTriggerEmail({
+          toEmail: 'support@sseasum.eu',
+          subject: `[StarYak Support]${p.username ? ` @${p.username}` : ''}`,
+          bodyText: msg.text,
+          senderName: p.name || p.username || 'StarYak Nutzer',
+          replyTo: p.contact || firebaseUser.email || undefined,
+        })
+          .then(() => {
+            setStore((prev) => ({
+              ...prev,
+              chats: prev.chats.map((c) =>
+                c.id === SUPPORT_CHAT_ID
+                  ? {
+                      ...c,
+                      statusText: 'Support per E-Mail (support@sseasum.eu)',
+                      messages: c.messages.map((m) =>
+                        m.id === msg.id ? { ...m, status: 'delivered' } : m
+                      ),
+                    }
+                  : c
+              ),
+            }));
+          })
+          .catch(() => {
+            notify('Support-Nachricht konnte gerade nicht übermittelt werden.');
+          });
+      };
+
+      if (areFreshdeskFunctionsKnownUnavailable()) {
+        void sendSupportViaEmailFallback();
+        return;
+      }
+
       sendSupportMessageToFreshdesk(msg.text)
         .then((res) => {
           setStore((prev) => ({
@@ -1016,6 +1064,10 @@ export default function App() {
           }));
         })
         .catch((err) => {
+          if (isFunctionsUnavailableError(err)) {
+            void sendSupportViaEmailFallback();
+            return;
+          }
           notify(
             err instanceof Error
               ? err.message

@@ -47,23 +47,34 @@ export function getAppUrl(req?: Request): string {
   const protoHeader = req?.headers?.['x-forwarded-proto'];
   const hostHeader = req?.headers?.['host'];
   if (protoHeader && hostHeader) {
-    const proto = Array.isArray(protoHeader) ? protoHeader[0] : protoHeader;
-    return `${proto}://${hostHeader}`;
+    const rawProto = Array.isArray(protoHeader) ? protoHeader[0] : protoHeader;
+    const proto = String(rawProto).split(',')[0].trim() || 'https';
+    const rawHost = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
+    const host = String(rawHost).split(',')[0].trim();
+    if (host) return `${proto}://${host}`;
   }
   if (hostHeader) {
-    const host = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
-    const proto = host.includes('localhost') ? 'http' : 'https';
-    return `${proto}://${host}`;
+    const rawHost = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
+    const host = String(rawHost).split(',')[0].trim();
+    if (host) {
+      const proto = host.includes('localhost') || host.startsWith('127.') ? 'http' : 'https';
+      return `${proto}://${host}`;
+    }
   }
-  const raw = process.env['APP_URL'] || 'http://localhost:3000';
+  const raw = process.env['APP_URL']?.trim() || 'http://localhost:3000';
   if (raw === 'MY_APP_URL') {
     return 'http://localhost:3000';
   }
-  return raw.replace(/\/+$/, '');
+  const withScheme = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  return withScheme.replace(/\/+$/, '');
 }
 
 export function getExpectedOrigin(): string {
-  return new URL(getAppUrl()).origin;
+  try {
+    return new URL(getAppUrl()).origin;
+  } catch {
+    return 'http://localhost:3000';
+  }
 }
 
 export function isAllowedRequestOrigin(originHeader: string | undefined, req?: Request): boolean {
@@ -71,16 +82,19 @@ export function isAllowedRequestOrigin(originHeader: string | undefined, req?: R
   if (originHeader === getExpectedOrigin()) return true;
   const hostHeader = req?.headers?.['host'];
   if (hostHeader) {
-    const host = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
-    if (originHeader === `https://${host}` || originHeader === `http://${host}`) {
+    const rawHost = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
+    const host = String(rawHost).split(',')[0].trim();
+    if (host && (originHeader === `https://${host}` || originHeader === `http://${host}`)) {
       return true;
     }
   }
   if (
     originHeader.includes('run.app') ||
     originHeader.includes('localhost') ||
+    originHeader.includes('127.0.0.1') ||
     originHeader.includes('ai-studio') ||
-    originHeader.includes('sseasum.eu')
+    originHeader.includes('sseasum.eu') ||
+    originHeader.includes('staryak.chat')
   ) {
     return true;
   }

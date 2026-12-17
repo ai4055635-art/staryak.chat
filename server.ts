@@ -3,6 +3,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import fs from 'node:fs';
 import { GoogleGenAI } from '@google/genai';
 import {
   handleSendParentalOtp,
@@ -11,8 +12,8 @@ import {
   handleGetParentTokenInfo,
   handleRespondParentToken,
   handleCheckConsentStatus,
-} from './server/parentalService';
-import { registerDiscordRoutes } from './server/discordService';
+} from './server/parentalService.ts';
+import { registerDiscordRoutes } from './server/discordService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -153,28 +154,52 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  app.post('/api/parental/send-otp', async (req, res) => {
-    await handleSendParentalOtp(req, res);
+  app.post('/api/parental/send-otp', async (req, res, next) => {
+    try {
+      await handleSendParentalOtp(req, res);
+    } catch (err) {
+      next(err);
+    }
   });
 
-  app.post('/api/parental/verify-otp', async (req, res) => {
-    await handleVerifyParentalOtp(req, res);
+  app.post('/api/parental/verify-otp', async (req, res, next) => {
+    try {
+      await handleVerifyParentalOtp(req, res);
+    } catch (err) {
+      next(err);
+    }
   });
 
-  app.post('/api/parental/send-link', async (req, res) => {
-    await handleSendParentConsentLink(req, res);
+  app.post('/api/parental/send-link', async (req, res, next) => {
+    try {
+      await handleSendParentConsentLink(req, res);
+    } catch (err) {
+      next(err);
+    }
   });
 
-  app.get('/api/parental/token-info', async (req, res) => {
-    await handleGetParentTokenInfo(req, res);
+  app.get('/api/parental/token-info', async (req, res, next) => {
+    try {
+      await handleGetParentTokenInfo(req, res);
+    } catch (err) {
+      next(err);
+    }
   });
 
-  app.post('/api/parental/respond-link', async (req, res) => {
-    await handleRespondParentToken(req, res);
+  app.post('/api/parental/respond-link', async (req, res, next) => {
+    try {
+      await handleRespondParentToken(req, res);
+    } catch (err) {
+      next(err);
+    }
   });
 
-  app.get('/api/parental/check-status', async (req, res) => {
-    await handleCheckConsentStatus(req, res);
+  app.get('/api/parental/check-status', async (req, res, next) => {
+    try {
+      await handleCheckConsentStatus(req, res);
+    } catch (err) {
+      next(err);
+    }
   });
 
   app.get('/api/yaki/status', (_req, res) => {
@@ -184,7 +209,7 @@ async function startServer() {
 
   // Real Gemini chat assistant (Yaki)
   app.post('/api/yaki/chat', async (req, res) => {
-    const { prompt, history = [] } = req.body as {
+    const { prompt, history = [] } = (req.body || {}) as {
       prompt?: string;
       history?: Array<{ role: 'user' | 'assistant'; text: string }>;
     };
@@ -234,7 +259,7 @@ async function startServer() {
 
   // Real Gemini group chat summarization
   app.post('/api/yaki/summarize', async (req, res) => {
-    const { chatName, messages } = req.body as {
+    const { chatName, messages } = (req.body || {}) as {
       chatName?: string;
       messages?: Array<{ sender: string; text: string; time: string }>;
     };
@@ -280,7 +305,7 @@ async function startServer() {
 
   // Real Gemini inline message translation
   app.post('/api/yaki/translate', async (req, res) => {
-    const { text, targetLanguage = 'Deutsch' } = req.body as {
+    const { text, targetLanguage = 'Deutsch' } = (req.body || {}) as {
       text?: string;
       targetLanguage?: string;
     };
@@ -319,7 +344,7 @@ async function startServer() {
 
   // Real Gemini audio transcription for recorded voice messages (v1beta required)
   app.post('/api/yaki/transcribe', async (req, res) => {
-    const { audioBase64, mimeType = 'audio/webm' } = req.body as {
+    const { audioBase64, mimeType = 'audio/webm' } = (req.body || {}) as {
       audioBase64?: string;
       mimeType?: string;
     };
@@ -362,6 +387,10 @@ async function startServer() {
     }
   });
 
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API-Endpunkt nicht gefunden.' });
+  });
+
   if (!isProd) {
     process.env.DISABLE_HMR = 'true';
     const { createServer: createViteServer } = await import('vite');
@@ -395,11 +424,34 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
+    const indexHtmlPath = path.join(distDir, 'index.html');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+      if (fs.existsSync(indexHtmlPath)) {
+        res.sendFile(indexHtmlPath);
+      } else {
+        res.status(404).send('Build-Ausgabe (dist/index.html) nicht gefunden.');
+      }
     });
   }
+
+  app.use(
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction
+    ) => {
+      if (res.headersSent) return;
+      const errObj = err as { type?: string; status?: number; message?: string };
+      if (errObj?.type === 'entity.parse.failed' || errObj?.status === 400) {
+        res.status(400).json({ error: 'Ungültiges JSON-Format in der Anfrage.' });
+        return;
+      }
+      console.error('Unhandled Express server error:', err);
+      res.status(500).json({ error: 'Interner Serverfehler. Bitte versuche es erneut.' });
+    }
+  );
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`StarYak Chat Server läuft auf Port ${PORT}`);

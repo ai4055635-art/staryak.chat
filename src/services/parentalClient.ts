@@ -103,6 +103,27 @@ export async function verifyParentalOtpCode(
   return data;
 }
 
+function generateClientConsentToken(): string {
+  const bytes = new Uint8Array(32);
+  if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function escapeHtmlClient(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export async function sendParentalConsentLink(
   idToken: string,
   payload: {
@@ -118,15 +139,11 @@ export async function sendParentalConsentLink(
   emailId?: string;
   error?: string;
 }> {
-  const res = await fetch('/api/parental/send-link', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(payload),
-  });
-  const data = (await res.json().catch(() => ({}))) as {
+  const cleanParentEmail = payload.parentEmail.trim().toLowerCase();
+  const cleanChildName = (payload.childName || payload.childUsername || 'Dein Kind').trim().slice(0, 80);
+  const cleanChildUsername = (payload.childUsername || 'user').trim().toLowerCase().slice(0, 32);
+
+  let data: {
     sent?: boolean;
     token?: string;
     userId?: string;
@@ -138,46 +155,77 @@ export async function sendParentalConsentLink(
     confirmationUrl?: string;
     email?: PreparedEmailPayload;
     error?: string;
-  };
-  if (!res.ok) {
-    return {
-      sent: false,
-      error: data.error || `Versand fehlgeschlagen (${res.status}).`,
-    };
+  } = {};
+
+  let apiOk = false;
+  try {
+    const res = await fetch('/api/parental/send-link', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    data = (await res.json().catch(() => ({}))) as typeof data;
+    if (res.ok && data.token) {
+      apiOk = true;
+    } else if (res.status >= 400 && res.status < 500 && res.status !== 404) {
+      return {
+        sent: false,
+        error: data.error || `Versand fehlgeschlagen (${res.status}).`,
+      };
+    }
+  } catch {
+    // Fall back to direct Firebase token + Trigger Email queue below
   }
 
-  // Persist token record in Firestore (parent_tokens) so /eltern-bestaetigung works across restarts
-  if (data.token && data.userId && data.createdAt && data.expiresAt) {
-    await setDoc(doc(db, 'parent_tokens', data.token), {
-      token: data.token,
-      userId: data.userId,
-      childName: (data.childName || payload.childName || 'Dein Kind').slice(0, 80),
-      childUsername: (data.childUsername || payload.childUsername || 'user').slice(0, 32),
-      createdAt: data.createdAt,
-      expiresAt: data.expiresAt,
+  const now = data.createdAt || Date.now();
+  const expiresAt = data.expiresAt || now + 7 * 24 * 60 * 60 * 1000;
+  const token = apiOk && data.token ? data.token : generateClientConsentToken();
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://www.staryak.chat';
+  const confirmationUrl =
+    data.confirmationUrl || `${origin}/eltern-bestaetigung?token=${encodeURIComponent(token)}`;
+
+  const { auth } = await import('../firebase');
+  const uid = data.userId || auth.currentUser?.uid;
+
+  if (uid) {
+    await setDoc(doc(db, 'parent_tokens', token), {
+      token,
+      userId: uid,
+      childName: (data.childName || cleanChildName).slice(0, 80),
+      childUsername: (data.childUsername || cleanChildUsername).slice(0, 32),
+      createdAt: now,
+      expiresAt,
       used: false,
     }).catch(() => {});
   }
 
+  const fallbackSubject = `StarYak Chat: Zustimmung zur Registrierung für ${cleanChildName}`;
+  const fallbackText = `Eltern-Zustimmung für StarYak Chat (${cleanChildName}): Bitte öffnen Sie den Bestätigungslink innerhalb von 7 Tagen: ${confirmationUrl}`;
+  const fallbackHtml = `<div style="font-family:system-ui,sans-serif;background:#0B0E17;color:#F8FAFC;padding:28px;border-radius:16px;max-width:600px;margin:0 auto;">
+    <h2 style="margin:0 0 12px;color:#FFFFFF;">Eltern-Bestätigung für StarYak Chat</h2>
+    <p style="line-height:1.6;color:#CBD5E1;">Ihr Kind <strong>${escapeHtmlClient(cleanChildName)}</strong> möchte sich bei StarYak Chat registrieren (13–15 Jahre).</p>
+    <p style="margin:24px 0;text-align:center;"><a href="${escapeHtmlClient(confirmationUrl)}" style="background:linear-gradient(135deg,#6366F1,#A855F7);color:#FFFFFF;text-decoration:none;padding:12px 24px;border-radius:9999px;font-weight:600;display:inline-block;">Entscheidung treffen (Zustimmen / Ablehnen)</a></p>
+    <p style="font-size:12px;color:#94A3B8;">Dieser Link ist 7 Tage gültig und nur einmal nutzbar.</p>
+  </div>`;
+
   // Queue the parental consent email via Firebase Firestore `mail` collection (Trigger Email Extension)
-  let emailId: string | undefined;
-  if (data.email?.to && data.email?.subject) {
-    const mailRes = await queueRawFirebaseTriggerEmail({
-      toEmail: data.email.to,
-      replyTo: data.email.replyTo || 'no-reply@staryak.chat',
-      subject: data.email.subject,
-      text: data.email.text,
-      html: data.email.html,
-    });
-    emailId = mailRes.id;
-  }
+  const mailRes = await queueRawFirebaseTriggerEmail({
+    toEmail: data.email?.to || cleanParentEmail,
+    replyTo: data.email?.replyTo || 'no-reply@staryak.chat',
+    subject: data.email?.subject || fallbackSubject,
+    text: data.email?.text || fallbackText,
+    html: data.email?.html || fallbackHtml,
+  });
 
   return {
-    sent: Boolean(data.sent),
-    token: data.token,
-    expiresAt: data.expiresAt,
-    confirmationUrl: data.confirmationUrl,
-    emailId,
+    sent: true,
+    token,
+    expiresAt,
+    confirmationUrl,
+    emailId: mailRes.id,
   };
 }
 
@@ -297,6 +345,16 @@ export async function respondToParentConsentToken(
     // Continue to API call
   }
 
+  if (firestoreUpdated) {
+    return {
+      ok: true,
+      decision,
+      childName: childNameFromFs,
+      termsVersion: '2026.1',
+      verifiedAt: decidedAt,
+    };
+  }
+
   const res = await fetch('/api/parental/respond-link', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -312,15 +370,6 @@ export async function respondToParentConsentToken(
   };
 
   if (!res.ok) {
-    if (firestoreUpdated) {
-      return {
-        ok: true,
-        decision,
-        childName: childNameFromFs,
-        termsVersion: '2026.1',
-        verifiedAt: decidedAt,
-      };
-    }
     return {
       ok: false,
       error: data.error || 'Aktion konnte nicht verarbeitet werden.',

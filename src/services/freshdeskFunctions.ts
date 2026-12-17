@@ -24,6 +24,36 @@ export interface SendChatMessageResponse {
   timestamp: number;
 }
 
+const FUNCTIONS_UNAVAILABLE_KEY = 'staryak_freshdesk_fn_unavailable';
+
+export function areFreshdeskFunctionsKnownUnavailable(): boolean {
+  try {
+    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(FUNCTIONS_UNAVAILABLE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markFreshdeskFunctionsUnavailable(): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(FUNCTIONS_UNAVAILABLE_KEY, '1');
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function resetFreshdeskFunctionsAvailability(): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(FUNCTIONS_UNAVAILABLE_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
 export function isFunctionsUnavailableError(err: unknown): boolean {
   const code = String((err as { code?: string })?.code || '').toLowerCase();
   if (
@@ -34,24 +64,32 @@ export function isFunctionsUnavailableError(err: unknown): boolean {
   ) {
     return true;
   }
-  const msg = err instanceof Error ? err.message.toLowerCase() : '';
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err || '').toLowerCase();
   return (
     msg.includes('nicht deployed') ||
     msg.includes('nicht aktiv') ||
+    msg.includes('nicht erreichbar') ||
     msg.includes('not-found') ||
-    msg.includes('not found')
+    msg.includes('not found') ||
+    msg.includes('404') ||
+    msg.includes('cors') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('network')
   );
 }
 
 function mapFunctionsError(err: unknown, fallback: string): Error {
   const code = (err as { code?: string })?.code || '';
+  if (isFunctionsUnavailableError(err)) {
+    markFreshdeskFunctionsUnavailable();
+  }
   let mapped: Error;
   if (code === 'functions/unauthenticated') {
     mapped = new Error('Bitte melde dich zuerst mit deinem Konto an.');
   } else if (code === 'functions/not-found' || code === 'functions/unimplemented') {
     mapped = new Error('Der Live-Support-Dienst ist aktuell nicht aktiv.');
   } else if (code === 'functions/unavailable' || code === 'functions/internal') {
-    mapped = new Error('Der Support-Server ist vorübergehend nicht erreichbar.');
+    mapped = new Error('Der Live-Support-Dienst ist aktuell nicht aktiv.');
   } else if (err instanceof Error && err.message) {
     mapped = new Error(err.message);
   } else {
@@ -70,6 +108,7 @@ export async function fetchMyFreshdeskProfile(): Promise<FreshdeskProfile> {
       'getMyProfile'
     );
     const result = await callable({});
+    resetFreshdeskFunctionsAvailability();
     return result.data;
   } catch (err) {
     throw mapFunctionsError(err, 'Profil konnte nicht über getMyProfile geladen werden.');
@@ -85,6 +124,7 @@ export async function saveMyFreshdeskProfile(
       FreshdeskProfile
     >(functions, 'updateMyProfile');
     const result = await callable(payload);
+    resetFreshdeskFunctionsAvailability();
     return result.data;
   } catch (err) {
     throw mapFunctionsError(err, 'Profil konnte nicht über updateMyProfile gespeichert werden.');
@@ -100,6 +140,7 @@ export async function sendSupportMessageToFreshdesk(
       'sendChatMessageToFreshdesk'
     );
     const result = await callable({ message });
+    resetFreshdeskFunctionsAvailability();
     return result.data;
   } catch (err) {
     throw mapFunctionsError(
@@ -119,6 +160,7 @@ export async function fetchFreshdeskChatHistory(): Promise<{
       'getChatHistory'
     );
     const result = await callable({});
+    resetFreshdeskFunctionsAvailability();
     const rawList = Array.isArray(result.data?.messages) ? result.data.messages : [];
     const mapped: ChatMessage[] = rawList.map((item) => {
       const ts = Number(item.timestamp) || Date.now();
