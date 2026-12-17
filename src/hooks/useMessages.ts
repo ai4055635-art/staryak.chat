@@ -16,11 +16,11 @@ export interface UseMessagesResult {
 
 type RealtimeChannelHandle = ReturnType<NonNullable<typeof supabase>['channel']>;
 
-const MESSAGE_COLUMNS = 'id, channel_id, sender_id, body, kind, created_at';
+const MESSAGE_COLUMNS = 'id, conversation_id, sender_id, body, kind, created_at';
 const MESSAGE_LIMIT = 300;
 const RESUME_LIMIT = 100;
 
-export function useMessages(channelId: string | null, enabled: boolean): UseMessagesResult {
+export function useMessages(conversationId: string | null, enabled: boolean): UseMessagesResult {
   const [messages, setMessages] = useState<MessageRow[]>([]);
   const [profiles, setProfiles] = useState<Record<string, PublicProfile>>({});
   const [loading, setLoading] = useState(false);
@@ -32,7 +32,7 @@ export function useMessages(channelId: string | null, enabled: boolean): UseMess
   useEffect(() => {
     knownProfileIds.current = new Set();
     const client = supabase;
-    if (!channelId || !enabled || !client) {
+    if (!conversationId || !enabled || !client) {
       setMessages([]);
       setProfiles({});
       setLoading(false);
@@ -72,7 +72,7 @@ export function useMessages(channelId: string | null, enabled: boolean): UseMess
       const { data, error: messageError } = await client
         .from('messages')
         .select(MESSAGE_COLUMNS)
-        .eq('channel_id', channelId)
+        .eq('conversation_id', conversationId)
         .order('created_at', { ascending: false })
         .limit(limit);
       if (messageError) throw messageError;
@@ -93,18 +93,18 @@ export function useMessages(channelId: string | null, enabled: boolean): UseMess
     const subscribeRealtime = () => {
       if (cancelled) return;
       realtimeChannel = client
-        .channel(`staryak-messages-${channelId}`)
+        .channel(`staryak-messages-${conversationId}`)
         .on(
           'postgres_changes',
           {
             event: 'INSERT',
             schema: 'public',
             table: 'messages',
-            filter: `channel_id=eq.${channelId}`,
+            filter: `conversation_id=eq.${conversationId}`,
           },
           (payload) => {
             const row = payload.new as MessageRow;
-            if (!row || row.channel_id !== channelId) return;
+            if (!row || row.conversation_id !== conversationId) return;
             mergeMessages([row]);
             void loadProfiles([row.sender_id]);
           }
@@ -179,7 +179,7 @@ export function useMessages(channelId: string | null, enabled: boolean): UseMess
         void client.removeChannel(realtimeChannel);
       }
     };
-  }, [channelId, enabled, reloadKey]);
+  }, [conversationId, enabled, reloadKey]);
 
   const reload = useCallback(() => {
     setReloadKey((key) => key + 1);
@@ -188,14 +188,19 @@ export function useMessages(channelId: string | null, enabled: boolean): UseMess
   const sendMessage = useCallback(
     async (body: string, senderId: string, ownProfile?: PublicProfile | null) => {
       if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
-      if (!channelId) throw new Error('Kein Chat ausgewählt.');
+      if (!conversationId) throw new Error('Kein Chat ausgewählt.');
       const clean = body.trim();
       if (!clean) return;
       if (clean.length > 4000) throw new Error('Die Nachricht ist zu lang (max. 4000 Zeichen).');
 
       const { data, error: insertError } = await supabase
         .from('messages')
-        .insert({ channel_id: channelId, sender_id: senderId, kind: 'text', body: clean })
+        .insert({
+          conversation_id: conversationId,
+          sender_id: senderId,
+          kind: 'text',
+          body: clean,
+        })
         .select(MESSAGE_COLUMNS)
         .single();
       if (insertError) {
@@ -214,7 +219,7 @@ export function useMessages(channelId: string | null, enabled: boolean): UseMess
         setProfiles((prev) => ({ ...prev, [ownProfile.id]: ownProfile }));
       }
     },
-    [channelId]
+    [conversationId]
   );
 
   return { messages, profiles, loading, error, connection, reload, sendMessage };

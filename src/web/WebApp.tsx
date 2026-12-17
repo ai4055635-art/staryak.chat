@@ -2,18 +2,16 @@ import React, { useEffect, useState } from 'react';
 import {
   MessageCircle,
   UserRound,
-  Users,
   type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '../state/AuthContext';
-import { useChannels } from '../hooks/useChannels';
+import { useChats } from '../hooks/useChats';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { OPERATOR_URL, SITE_URL } from '../lib/supabase';
 import { Avatar } from '../components/Avatar';
-import { ChannelList } from '../components/ChannelList';
+import { ChatList } from '../components/ChatList';
 import { ChatThread } from '../components/ChatThread';
-import { CommunityPanel } from '../components/CommunityPanel';
-import { CreateChannelDialog } from '../components/CreateChannelDialog';
+import { CreateChatDialog } from '../components/CreateChatDialog';
 import { Logo } from '../components/Logo';
 import { ProfilePanel } from '../components/ProfilePanel';
 import {
@@ -21,11 +19,10 @@ import {
   ConnectionBanner,
 } from '../components/StateViews';
 
-type WebTab = 'chats' | 'community' | 'profile';
+type WebTab = 'chats' | 'profile';
 
 const NAV_ITEMS: Array<{ id: WebTab; label: string; icon: LucideIcon }> = [
   { id: 'chats', label: 'Chats', icon: MessageCircle },
-  { id: 'community', label: 'Community', icon: Users },
   { id: 'profile', label: 'Profil', icon: UserRound },
 ];
 
@@ -33,46 +30,35 @@ export const WebApp: React.FC = () => {
   const { user, profile } = useAuth();
   const online = useNetworkStatus();
   const {
-    channels,
-    latestByChannel,
+    chats,
     loading,
     error,
     connection,
     reload,
-    createChannel,
-  } = useChannels(true);
+    startDirect,
+    createGroup,
+  } = useChats(true);
 
   const [activeTab, setActiveTab] = useState<WebTab>('chats');
-  const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
+  const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
 
   useEffect(() => {
-    if (!selectedChannelId) return;
+    if (!selectedChatId) return;
     if (loading) return;
-    if (!channels.some((channel) => channel.id === selectedChannelId)) {
-      setSelectedChannelId(null);
+    if (!chats.some((chat) => chat.id === selectedChatId)) {
+      setSelectedChatId(null);
     }
-  }, [channels, loading, selectedChannelId]);
+  }, [chats, loading, selectedChatId]);
 
   if (!user) return null;
 
-  const selectedChannel = selectedChannelId
-    ? channels.find((channel) => channel.id === selectedChannelId) ?? null
+  const selectedChat = selectedChatId
+    ? chats.find((chat) => chat.id === selectedChatId) ?? null
     : null;
 
-  const handleCreateBase = async (name: string, description: string) => {
-    return createChannel(name, description, user.id);
-  };
-
-  const handleCreateAndOpen = async (name: string, description: string) => {
-    const channel = await handleCreateBase(name, description);
-    setSelectedChannelId(channel.id);
-    setActiveTab('chats');
-    return channel;
-  };
-
-  const openChannel = (channelId: string) => {
-    setSelectedChannelId(channelId);
+  const openChat = (chatId: string) => {
+    setSelectedChatId(chatId);
     setActiveTab('chats');
   };
 
@@ -117,7 +103,9 @@ export const WebApp: React.FC = () => {
               <span className="block truncate text-sm font-bold text-snow">
                 {profile?.display_name || 'Mein Konto'}
               </span>
-              <span className="block truncate text-xs text-mist">{user.email}</span>
+              <span className="block truncate text-xs text-mist">
+                {profile?.username ? `@${profile.username}` : user.email}
+              </span>
             </span>
           </button>
           <div className="flex items-center justify-between text-[11px] text-mist">
@@ -150,7 +138,7 @@ export const WebApp: React.FC = () => {
             type="button"
             onClick={() => {
               setActiveTab('chats');
-              setSelectedChannelId(null);
+              setSelectedChatId(null);
             }}
             className="sy-tap"
             aria-label="Zu den Chats"
@@ -181,35 +169,33 @@ export const WebApp: React.FC = () => {
             <div className="flex h-full min-h-0 flex-col gap-3 lg:flex-row">
               <div
                 className={`sse-card min-h-0 p-4 ${
-                  selectedChannel
+                  selectedChat
                     ? 'hidden lg:flex lg:w-[340px] lg:shrink-0 lg:flex-col'
                     : 'flex h-full flex-col lg:w-[340px] lg:shrink-0'
                 }`}
               >
-                <ChannelList
-                  channels={channels}
-                  latestByChannel={latestByChannel}
+                <ChatList
+                  chats={chats}
                   loading={loading}
                   error={error}
-                  selectedChannelId={selectedChannelId}
-                  onSelect={openChannel}
+                  selectedChatId={selectedChatId}
+                  onSelect={openChat}
                   onCreate={() => setShowCreate(true)}
                   onRetry={reload}
-                  variant="web"
                 />
               </div>
 
               <div
-                className={`min-h-0 flex-1 ${selectedChannel ? 'flex' : 'hidden lg:flex'}`}
+                className={`min-h-0 flex-1 ${selectedChat ? 'flex' : 'hidden lg:flex'}`}
               >
-                {selectedChannel ? (
+                {selectedChat ? (
                   <div className="h-full w-full min-w-0">
                     <ChatThread
-                      channel={selectedChannel}
+                      chat={selectedChat}
                       currentUserId={user.id}
                       ownProfile={profile}
                       variant="web"
-                      onBack={() => setSelectedChannelId(null)}
+                      onBack={() => setSelectedChatId(null)}
                     />
                   </div>
                 ) : (
@@ -217,27 +203,15 @@ export const WebApp: React.FC = () => {
                     <span className="grid h-16 w-16 place-items-center rounded-2xl border border-line-strong bg-brand/15 text-brand-soft shadow-[0_0_34px_rgba(106,90,249,0.25)]">
                       <MessageCircle className="h-8 w-8" />
                     </span>
-                    <h2 className="text-lg font-extrabold text-snow">Chat auswählen</h2>
+                    <h2 className="text-lg font-extrabold text-snow">Privaten Chat auswählen</h2>
                     <p className="max-w-sm text-sm leading-relaxed text-mist">
-                      Wähle links einen Chat aus oder erstelle einen neuen Chat. Alle Nachrichten
-                      werden in Echtzeit über Supabase geladen.
+                      Wähle links einen privaten Chat aus oder starte einen neuen Chat über den
+                      Benutzernamen einer Person. Nachrichten werden in Echtzeit über Supabase
+                      geladen.
                     </p>
                   </div>
                 )}
               </div>
-            </div>
-          ) : activeTab === 'community' ? (
-            <div className="sse-scroll h-full overflow-y-auto pr-1">
-              <CommunityPanel
-                channels={channels}
-                channelsLoading={loading}
-                channelsError={error}
-                onRetryChannels={reload}
-                onOpenChannel={openChannel}
-                onCreateChannel={handleCreateBase}
-                currentUserId={user.id}
-                variant="web"
-              />
             </div>
           ) : (
             <div className="sse-scroll h-full overflow-y-auto pr-1">
@@ -251,7 +225,7 @@ export const WebApp: React.FC = () => {
           style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
           aria-label="Hauptnavigation"
         >
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-2 gap-1.5">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
@@ -261,7 +235,7 @@ export const WebApp: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setActiveTab(item.id);
-                    if (item.id !== 'chats') setSelectedChannelId(null);
+                    if (item.id !== 'chats') setSelectedChatId(null);
                   }}
                   aria-current={active ? 'page' : undefined}
                   className={`sy-tap flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-full text-[11px] font-bold transition-colors ${
@@ -279,10 +253,12 @@ export const WebApp: React.FC = () => {
         </nav>
       </div>
 
-      <CreateChannelDialog
+      <CreateChatDialog
         open={showCreate}
         onClose={() => setShowCreate(false)}
-        onCreate={handleCreateAndOpen}
+        onStartDirect={startDirect}
+        onCreateGroup={createGroup}
+        onCreated={openChat}
       />
     </div>
   );

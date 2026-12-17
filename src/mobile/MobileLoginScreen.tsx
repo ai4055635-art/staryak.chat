@@ -23,6 +23,7 @@ export const MobileLoginScreen: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [username, setUsername] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -117,6 +118,13 @@ export const MobileLoginScreen: React.FC = () => {
       setError('Das Passwort muss mindestens 6 Zeichen lang sein.');
       return;
     }
+    const cleanUsername = username.trim().toLowerCase();
+    if (mode === 'register' && !/^[a-z0-9_]{3,20}$/.test(cleanUsername)) {
+      setError(
+        'Der Benutzername muss 3 bis 20 Zeichen haben und darf nur Kleinbuchstaben, Zahlen und _ enthalten.'
+      );
+      return;
+    }
     setBusy(true);
     setError(null);
     setInfo(null);
@@ -125,7 +133,15 @@ export const MobileLoginScreen: React.FC = () => {
       if (mode === 'login') {
         await signIn(email, password);
       } else {
-        const result = await signUp(email, password, displayName);
+        if (supabase) {
+          const { data: available, error: checkError } = await supabase.rpc(
+            'check_username_available',
+            { p_username: cleanUsername }
+          );
+          if (checkError) throw new Error('Benutzername konnte nicht geprüft werden.');
+          if (available !== true) throw new Error('Dieser Benutzername ist bereits vergeben.');
+        }
+        const result = await signUp(email, password, displayName, cleanUsername);
         if (result.needsEmailConfirmation) {
           setInfo(
             `Konto erstellt. Wir haben dir eine Bestätigungs-E-Mail an ${email.trim()} gesendet. Bitte bestätige deine Adresse und melde dich danach an.`
@@ -224,21 +240,50 @@ export const MobileLoginScreen: React.FC = () => {
 
             <form onSubmit={handleSubmit} className="flex flex-col gap-3">
               {mode === 'register' ? (
-                <div>
-                  <label className="sse-input-label" htmlFor="mobile-register-name">
-                    Anzeigename
-                  </label>
-                  <input
-                    id="mobile-register-name"
-                    autoComplete="name"
-                    value={displayName}
-                    onChange={(event) => setDisplayName(event.target.value)}
-                    className="sse-input"
-                    placeholder="Dein Name"
-                    maxLength={60}
-                    disabled={busy}
-                  />
-                </div>
+                <>
+                  <div>
+                    <label className="sse-input-label" htmlFor="mobile-register-name">
+                      Anzeigename
+                    </label>
+                    <input
+                      id="mobile-register-name"
+                      autoComplete="name"
+                      value={displayName}
+                      onChange={(event) => setDisplayName(event.target.value)}
+                      className="sse-input"
+                      placeholder="Dein Name"
+                      maxLength={60}
+                      disabled={busy}
+                    />
+                  </div>
+                  <div>
+                    <label className="sse-input-label" htmlFor="mobile-register-username">
+                      Benutzername
+                    </label>
+                    <div className="relative">
+                      <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-brand-soft">
+                        @
+                      </span>
+                      <input
+                        id="mobile-register-username"
+                        autoComplete="username"
+                        value={username}
+                        onChange={(event) =>
+                          setUsername(event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))
+                        }
+                        className="sse-input pl-8"
+                        placeholder="benutzername"
+                        maxLength={20}
+                        disabled={busy}
+                        required
+                      />
+                    </div>
+                    <p className="mt-1 text-xs text-mist">
+                      3–20 Zeichen: Kleinbuchstaben, Zahlen und _. Darüber finden dich andere für
+                      private Chats.
+                    </p>
+                  </div>
+                </>
               ) : null}
               <div>
                 <label className="sse-input-label" htmlFor="mobile-email">

@@ -1,27 +1,30 @@
 import React, { useMemo, useState } from 'react';
-import { Hash, MessageCircle, Plus, Search } from 'lucide-react';
-import type { Channel, LatestMessage } from '../types';
+import { Lock, MessageCircle, Plus, Search, Users } from 'lucide-react';
+import type { ChatSummary } from '../types';
 import { formatListTime } from '../lib/format';
+import { Avatar } from './Avatar';
 import { EmptyState, ErrorState } from './StateViews';
 
-interface ChannelListProps {
-  channels: Channel[];
-  latestByChannel: Record<string, LatestMessage>;
+interface ChatListProps {
+  chats: ChatSummary[];
   loading: boolean;
   error: string | null;
-  selectedChannelId?: string | null;
-  onSelect: (channelId: string) => void;
+  selectedChatId?: string | null;
+  onSelect: (chatId: string) => void;
   onCreate: () => void;
   onRetry: () => void;
-  variant?: 'web' | 'mobile';
 }
 
-export const ChannelList: React.FC<ChannelListProps> = ({
-  channels,
-  latestByChannel,
+export function chatDisplayName(chat: ChatSummary): string {
+  if (chat.kind === 'direct') return chat.other_name?.trim() || 'Direkter Chat';
+  return chat.title?.trim() || 'Private Gruppe';
+}
+
+export const ChatList: React.FC<ChatListProps> = ({
+  chats,
   loading,
   error,
-  selectedChannelId,
+  selectedChatId,
   onSelect,
   onCreate,
   onRetry,
@@ -30,23 +33,19 @@ export const ChannelList: React.FC<ChannelListProps> = ({
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (!needle) return channels;
-    return channels.filter(
-      (channel) =>
-        channel.name.toLowerCase().includes(needle) ||
-        channel.description.toLowerCase().includes(needle)
-    );
-  }, [channels, query]);
+    if (!needle) return chats;
+    return chats.filter((chat) => chatDisplayName(chat).toLowerCase().includes(needle));
+  }, [chats, query]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <h2 className="text-xl font-extrabold tracking-tight text-snow">Chats</h2>
-            <span className="sse-badge">{channels.length}</span>
+            <h2 className="text-xl font-extrabold tracking-tight text-snow">Private Chats</h2>
+            <span className="sse-badge">{chats.length}</span>
           </div>
-          <p className="mt-0.5 text-xs text-mist">Unterhaltungen aus Supabase</p>
+          <p className="mt-0.5 text-xs text-mist">Nur für Mitglieder sichtbar</p>
         </div>
         <button type="button" onClick={onCreate} className="sse-btn-primary sy-tap shrink-0">
           <Plus className="h-4 w-4" />
@@ -79,17 +78,17 @@ export const ChannelList: React.FC<ChannelListProps> = ({
               </div>
             ))}
           </div>
-        ) : error && channels.length === 0 ? (
+        ) : error && chats.length === 0 ? (
           <ErrorState
             title="Chats konnten nicht geladen werden"
             text={error}
             onRetry={onRetry}
           />
-        ) : channels.length === 0 ? (
+        ) : chats.length === 0 ? (
           <EmptyState
             icon={MessageCircle}
-            title="Noch keine Chats"
-            text="In Supabase gibt es noch keine Unterhaltungen. Erstelle den ersten Chat und schreibe die erste Nachricht."
+            title="Noch keine privaten Chats"
+            text="Starte einen privaten Chat oder eine Gruppe. Füge Personen über ihren Benutzernamen hinzu – nur Mitglieder sehen den Chat."
             action={
               <button type="button" onClick={onCreate} className="sse-btn-primary sy-tap">
                 <Plus className="h-4 w-4" />
@@ -115,14 +114,20 @@ export const ChannelList: React.FC<ChannelListProps> = ({
                 {error}
               </div>
             ) : null}
-            {filtered.map((channel) => {
-              const latest = latestByChannel[channel.id];
-              const selected = selectedChannelId === channel.id;
+            {filtered.map((chat) => {
+              const selected = selectedChatId === chat.id;
+              const title = chatDisplayName(chat);
+              const preview = chat.last_body
+                ? chat.last_deleted
+                  ? 'Nachricht gelöscht'
+                  : chat.last_body
+                : 'Noch keine Nachrichten';
+              const timeSource = chat.last_created_at || chat.last_message_at;
               return (
                 <button
-                  key={channel.id}
+                  key={chat.id}
                   type="button"
-                  onClick={() => onSelect(channel.id)}
+                  onClick={() => onSelect(chat.id)}
                   aria-current={selected ? 'true' : undefined}
                   className={`sy-tap flex w-full items-center gap-3 rounded-2xl border px-2.5 py-2.5 text-left transition-colors ${
                     selected
@@ -130,19 +135,29 @@ export const ChannelList: React.FC<ChannelListProps> = ({
                       : 'border-transparent hover:bg-panel-2'
                   }`}
                 >
-                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-line bg-panel-2 text-brand-soft">
-                    <Hash className="h-5 w-5" />
-                  </span>
+                  {chat.kind === 'direct' ? (
+                    <Avatar name={title} src={chat.other_avatar} size="md" />
+                  ) : (
+                    <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-line bg-panel-2 text-brand-soft">
+                      <Users className="h-5 w-5" />
+                    </span>
+                  )}
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-bold text-snow">
-                      {channel.name}
+                    <span className="flex items-center gap-1.5">
+                      <span className="truncate text-sm font-bold text-snow">{title}</span>
+                      <Lock className="h-3 w-3 shrink-0 text-brand-soft" aria-label="Privat" />
                     </span>
-                    <span className="block truncate text-xs text-mist">
-                      {latest ? latest.body : 'Noch keine Nachrichten'}
-                    </span>
+                    <span className="block truncate text-xs text-mist">{preview}</span>
                   </span>
-                  <span className="shrink-0 text-[11px] font-medium text-mist">
-                    {latest ? formatListTime(latest.created_at) : ''}
+                  <span className="flex shrink-0 flex-col items-end gap-1">
+                    <span className="text-[11px] font-medium text-mist">
+                      {timeSource ? formatListTime(timeSource) : ''}
+                    </span>
+                    {chat.unread_count > 0 ? (
+                      <span className="grid h-5 min-w-5 place-items-center rounded-full bg-brand px-1.5 text-[10px] font-extrabold text-white">
+                        {chat.unread_count > 99 ? '99+' : chat.unread_count}
+                      </span>
+                    ) : null}
                   </span>
                 </button>
               );

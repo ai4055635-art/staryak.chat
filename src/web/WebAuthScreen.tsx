@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../state/AuthContext';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
-import { OPERATOR_URL, SITE_URL } from '../lib/supabase';
+import { OPERATOR_URL, SITE_URL, supabase } from '../lib/supabase';
 import { Logo } from '../components/Logo';
 import { QrLoginPanel } from '../components/QrLoginPanel';
 import { Alert, ConfigMissingState, ConnectionBanner } from '../components/StateViews';
@@ -27,6 +27,7 @@ export const WebAuthScreen: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [username, setUsername] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -80,11 +81,28 @@ export const WebAuthScreen: React.FC = () => {
       setError('Das Passwort muss mindestens 6 Zeichen lang sein.');
       return;
     }
+    const cleanUsername = username.trim().toLowerCase();
+    if (!/^[a-z0-9_]{3,20}$/.test(cleanUsername)) {
+      setError(
+        'Der Benutzername muss 3 bis 20 Zeichen haben und darf nur Kleinbuchstaben, Zahlen und _ enthalten.'
+      );
+      return;
+    }
     setBusy(true);
     setError(null);
     setInfo(null);
     try {
-      const result = await signUp(email, password, displayName);
+      if (supabase) {
+        const { data: available, error: checkError } = await supabase.rpc(
+          'check_username_available',
+          { p_username: cleanUsername }
+        );
+        if (checkError) throw new Error('Benutzername konnte nicht geprüft werden.');
+        if (available !== true) {
+          throw new Error('Dieser Benutzername ist bereits vergeben.');
+        }
+      }
+      const result = await signUp(email, password, displayName, cleanUsername);
       if (result.needsEmailConfirmation) {
         setInfo(
           `Konto erstellt. Wir haben dir eine Bestätigungs-E-Mail an ${email.trim()} gesendet. Bitte bestätige deine Adresse und melde dich danach an.`
@@ -171,7 +189,7 @@ export const WebAuthScreen: React.FC = () => {
               <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-brand/20 text-brand-soft">
                 <MessageCircle className="h-3.5 w-3.5" />
               </span>
-              Echtzeit-Chats, Kanäle, Profile und Nachrichten direkt aus Supabase.
+              Private Chats nur für Mitglieder, Profile und Nachrichten direkt aus Supabase.
             </li>
             <li className="flex items-start gap-2.5">
               <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-brand/20 text-brand-soft">
@@ -379,6 +397,33 @@ export const WebAuthScreen: React.FC = () => {
                   maxLength={60}
                   disabled={busy}
                 />
+              </div>
+              <div>
+                <label className="sse-input-label" htmlFor="register-username">
+                  Benutzername
+                </label>
+                <div className="relative">
+                  <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-brand-soft">
+                    @
+                  </span>
+                  <input
+                    id="register-username"
+                    autoComplete="username"
+                    value={username}
+                    onChange={(event) =>
+                      setUsername(event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))
+                    }
+                    className="sse-input pl-8"
+                    placeholder="benutzername"
+                    maxLength={20}
+                    disabled={busy}
+                    required
+                  />
+                </div>
+                <p className="mt-1 text-xs text-mist">
+                  Unter diesem Namen finden dich andere für private Chats. 3–20 Zeichen:
+                  Kleinbuchstaben, Zahlen und _.
+                </p>
               </div>
               <div>
                 <label className="sse-input-label" htmlFor="register-email">

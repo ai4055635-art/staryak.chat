@@ -1,13 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { MessageCircle, UserRound, Users, type LucideIcon } from 'lucide-react';
+import { MessageCircle, UserRound, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../state/AuthContext';
-import { useChannels } from '../hooks/useChannels';
+import { useChats } from '../hooks/useChats';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { Avatar } from '../components/Avatar';
-import { ChannelList } from '../components/ChannelList';
+import { ChatList } from '../components/ChatList';
 import { ChatThread } from '../components/ChatThread';
-import { CommunityPanel } from '../components/CommunityPanel';
-import { CreateChannelDialog } from '../components/CreateChannelDialog';
+import { CreateChatDialog } from '../components/CreateChatDialog';
 import { ProfilePanel } from '../components/ProfilePanel';
 import {
   ConfigMissingState,
@@ -17,16 +16,15 @@ import {
 } from '../components/StateViews';
 import { MobileLoginScreen } from './MobileLoginScreen';
 
-type MobileTab = 'chats' | 'community' | 'profile';
+type MobileTab = 'chats' | 'profile';
 
 const MOBILE_TABS: Array<{ id: MobileTab; label: string; icon: LucideIcon }> = [
   { id: 'chats', label: 'Chats', icon: MessageCircle },
-  { id: 'community', label: 'Community', icon: Users },
   { id: 'profile', label: 'Profil', icon: UserRound },
 ];
 
 interface MobileHistoryState {
-  staryakMobileChannel?: string;
+  staryakMobileChat?: string;
 }
 
 export const MobileAndroidApp: React.FC = () => {
@@ -35,22 +33,22 @@ export const MobileAndroidApp: React.FC = () => {
   const authenticated = status === 'authenticated' && Boolean(user);
 
   const {
-    channels,
-    latestByChannel,
+    chats,
     loading,
     error,
     connection,
     reload,
-    createChannel,
-  } = useChannels(authenticated);
+    startDirect,
+    createGroup,
+  } = useChats(authenticated);
 
   const [activeTab, setActiveTab] = useState<MobileTab>('chats');
-  const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
+  const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
 
   useEffect(() => {
     const onPopState = () => {
-      setSelectedChannelId(null);
+      setSelectedChatId(null);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -76,16 +74,16 @@ export const MobileAndroidApp: React.FC = () => {
   }
   if (!authenticated || !user) return <MobileLoginScreen />;
 
-  const selectedChannel = selectedChannelId
-    ? channels.find((channel) => channel.id === selectedChannelId) ?? null
+  const selectedChat = selectedChatId
+    ? chats.find((chat) => chat.id === selectedChatId) ?? null
     : null;
 
-  const openChannel = (channelId: string) => {
-    setSelectedChannelId(channelId);
+  const openChat = (chatId: string) => {
+    setSelectedChatId(chatId);
     setActiveTab('chats');
     try {
       window.history.pushState(
-        { staryakMobileChannel: channelId } satisfies MobileHistoryState,
+        { staryakMobileChat: chatId } satisfies MobileHistoryState,
         ''
       );
     } catch {
@@ -93,34 +91,24 @@ export const MobileAndroidApp: React.FC = () => {
     }
   };
 
-  const closeChannel = () => {
+  const closeChat = () => {
     const state = window.history.state as MobileHistoryState | null;
-    if (state && state.staryakMobileChannel) {
+    if (state && state.staryakMobileChat) {
       window.history.back();
     } else {
-      setSelectedChannelId(null);
+      setSelectedChatId(null);
     }
   };
 
-  const handleCreateBase = async (name: string, description: string) => {
-    return createChannel(name, description, user.id);
-  };
-
-  const handleCreateAndOpen = async (name: string, description: string) => {
-    const channel = await handleCreateBase(name, description);
-    openChannel(channel.id);
-    return channel;
-  };
-
-  if (selectedChannel) {
+  if (selectedChat) {
     return (
       <div className="sy-mobile-root">
         <ChatThread
-          channel={selectedChannel}
+          chat={selectedChat}
           currentUserId={user.id}
           ownProfile={profile}
           variant="mobile"
-          onBack={closeChannel}
+          onBack={closeChat}
         />
       </div>
     );
@@ -177,31 +165,16 @@ export const MobileAndroidApp: React.FC = () => {
         {activeTab === 'chats' ? (
           <div className="h-full px-4 py-4">
             <div className="sse-card flex h-full min-h-0 flex-col p-4">
-              <ChannelList
-                channels={channels}
-                latestByChannel={latestByChannel}
+              <ChatList
+                chats={chats}
                 loading={loading}
                 error={error}
-                selectedChannelId={selectedChannelId}
-                onSelect={openChannel}
+                selectedChatId={selectedChatId}
+                onSelect={openChat}
                 onCreate={() => setShowCreate(true)}
                 onRetry={reload}
-                variant="mobile"
               />
             </div>
-          </div>
-        ) : activeTab === 'community' ? (
-          <div className="sse-scroll h-full overflow-y-auto px-4 py-4">
-            <CommunityPanel
-              channels={channels}
-              channelsLoading={loading}
-              channelsError={error}
-              onRetryChannels={reload}
-              onOpenChannel={openChannel}
-              onCreateChannel={handleCreateBase}
-              currentUserId={user.id}
-              variant="mobile"
-            />
           </div>
         ) : (
           <div className="sse-scroll h-full overflow-y-auto px-4 py-4">
@@ -215,7 +188,7 @@ export const MobileAndroidApp: React.FC = () => {
         style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
         aria-label="Hauptnavigation"
       >
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-2 gap-1.5">
           {MOBILE_TABS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -239,10 +212,12 @@ export const MobileAndroidApp: React.FC = () => {
         </div>
       </nav>
 
-      <CreateChannelDialog
+      <CreateChatDialog
         open={showCreate}
         onClose={() => setShowCreate(false)}
-        onCreate={handleCreateAndOpen}
+        onStartDirect={startDirect}
+        onCreateGroup={createGroup}
+        onCreated={openChat}
       />
     </div>
   );

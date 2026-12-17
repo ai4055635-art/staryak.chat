@@ -13,6 +13,7 @@ import { ensureRealtimeConnected, onAppResume } from '../lib/appResume';
 
 export interface Profile {
   id: string;
+  username: string;
   display_name: string;
   about: string;
   avatar_url: string | null;
@@ -42,15 +43,18 @@ interface AuthContextValue {
   profileLoading: boolean;
   profileError: string | null;
   signIn: (email: string, password: string) => Promise<void>;
-  signUp: (email: string, password: string, displayName: string) => Promise<SignUpResult>;
+  signUp: (email: string, password: string, displayName: string, username: string) => Promise<SignUpResult>;
   resendConfirmation: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
   updateProfile: (patch: ProfilePatch) => Promise<void>;
+  updateUsername: (username: string) => Promise<void>;
   refreshProfile: () => Promise<void>;
   requestPasswordReset: (email: string) => Promise<void>;
 }
 
-const PROFILE_COLUMNS = 'id, display_name, about, avatar_url, onboarded, last_seen_at, created_at';
+const PROFILE_COLUMNS =
+  'id, username, display_name, about, avatar_url, onboarded, last_seen_at, created_at';
+const USERNAME_PATTERN = /^[a-z0-9_]{3,20}$/;
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -60,6 +64,7 @@ function normalizeProfileRow(data: unknown): Profile | null {
   if (!row || !row.id) return null;
   return {
     id: String(row.id),
+    username: String(row.username || ''),
     display_name: String(row.display_name || ''),
     about: String(row.about || ''),
     avatar_url: row.avatar_url ? String(row.avatar_url) : null,
@@ -111,6 +116,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     typeof session?.user?.user_metadata?.display_name === 'string'
       ? session.user.user_metadata.display_name
       : '';
+  const userMetaUsername =
+    typeof session?.user?.user_metadata?.username === 'string'
+      ? session.user.user_metadata.username
+      : '';
 
   const loadProfile = useCallback(
     async (options?: { silent?: boolean }) => {
@@ -136,6 +145,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             userMetaName.trim() || (userEmail ? userEmail.split('@')[0] : '') || 'StarYak Nutzer';
           const { data: ensured, error: ensureError } = await supabase.rpc('ensure_profile', {
             p_display_name: fallbackName,
+            p_username: userMetaUsername || null,
           });
           if (ensureError) throw ensureError;
           row = normalizeProfileRow(ensured);
@@ -151,7 +161,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setProfileLoading(false);
       }
     },
-    [userId, userEmail, userMetaName]
+    [userId, userEmail, userMetaName, userMetaUsername]
   );
 
   useEffect(() => {
@@ -190,14 +200,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const signUp = useCallback(
-    async (email: string, password: string, displayName: string): Promise<SignUpResult> => {
+    async (
+      email: string,
+      password: string,
+      displayName: string,
+      username: string
+    ): Promise<SignUpResult> => {
       if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
       const cleanName = displayName.trim().slice(0, 60);
+      const cleanUsername = username.trim().toLowerCase();
+      if (!USERNAME_PATTERN.test(cleanUsername)) {
+        throw new Error(
+          'Der Benutzername muss 3 bis 20 Zeichen haben und darf nur Kleinbuchstaben, Zahlen und _ enthalten.'
+        );
+      }
       const { data, error } = await supabase.auth.signUp({
         email: email.trim().toLowerCase(),
         password,
         options: {
-          data: { display_name: cleanName },
+          data: { display_name: cleanName, username: cleanUsername },
           emailRedirectTo: SITE_URL,
         },
       });
@@ -267,6 +288,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [userId]
   );
 
+  const updateUsername = useCallback(
+    async (username: string) => {
+      if (!supabase || !userId) throw new Error('Nicht angemeldet.');
+      const clean = username.trim().toLowerCase();
+      if (!USERNAME_PATTERN.test(clean)) {
+        throw new Error(
+          'Der Benutzername muss 3 bis 20 Zeichen haben und darf nur Kleinbuchstaben, Zahlen und _ enthalten.'
+        );
+      }
+      const { data, error } = await supabase.rpc('update_my_username', { p_username: clean });
+      if (error) throw new Error(mapDataError(error, 'Benutzername konnte nicht gespeichert werden.'));
+      const row = normalizeProfileRow(data);
+      if (row) setProfile(row);
+    },
+    [userId]
+  );
+
   const requestPasswordReset = useCallback(async (email: string) => {
     if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
     const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
@@ -303,6 +341,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       resendConfirmation,
       signOut,
       updateProfile,
+      updateUsername,
       refreshProfile,
       requestPasswordReset,
     }),
@@ -317,6 +356,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       resendConfirmation,
       signOut,
       updateProfile,
+      updateUsername,
       refreshProfile,
       requestPasswordReset,
     ]

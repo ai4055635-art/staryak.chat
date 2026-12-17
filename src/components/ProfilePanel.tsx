@@ -8,7 +8,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '../state/AuthContext';
-import { MOBILE_ROUTE, OPERATOR_URL, SITE_URL, supabase } from '../lib/supabase';
+import { OPERATOR_URL, SITE_URL, supabase } from '../lib/supabase';
 import { mapDataError } from '../lib/errors';
 import { formatDate } from '../lib/format';
 import { encryptSessionTokens, parseQrLoginContent } from '../lib/qrCrypto';
@@ -28,11 +28,13 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant }) => {
     profileLoading,
     profileError,
     updateProfile,
+    updateUsername,
     refreshProfile,
     signOut,
   } = useAuth();
 
   const [displayName, setDisplayName] = useState('');
+  const [username, setUsername] = useState('');
   const [about, setAbout] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
   const [saving, setSaving] = useState(false);
@@ -46,6 +48,7 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant }) => {
   useEffect(() => {
     if (!profile) return;
     setDisplayName(profile.display_name || '');
+    setUsername(profile.username || '');
     setAbout(profile.about || '');
     setAvatarUrl(profile.avatar_url || '');
   }, [profile]);
@@ -66,6 +69,15 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant }) => {
     setSaveError(null);
     setSaveOk(false);
     try {
+      const cleanUsername = username.trim().toLowerCase();
+      if (!/^[a-z0-9_]{3,20}$/.test(cleanUsername)) {
+        throw new Error(
+          'Der Benutzername muss 3 bis 20 Zeichen haben und darf nur Kleinbuchstaben, Zahlen und _ enthalten.'
+        );
+      }
+      if (cleanUsername !== (profile?.username || '')) {
+        await updateUsername(cleanUsername);
+      }
       await updateProfile({ display_name: displayName, about, avatar_url: avatarUrl });
       setSaveOk(true);
     } catch (err) {
@@ -184,6 +196,9 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant }) => {
             <h2 className="mt-3 truncate text-xl font-extrabold text-snow">
               {profile?.display_name || 'Kein Anzeigename'}
             </h2>
+            <p className="truncate text-sm font-semibold text-brand-soft">
+              {profile?.username ? `@${profile.username}` : 'Kein Benutzername'}
+            </p>
             <p className="truncate text-sm text-mist">{user?.email || '–'}</p>
             {profile?.about ? (
               <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-mist">
@@ -214,6 +229,30 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant }) => {
               maxLength={60}
               disabled={saving}
             />
+          </div>
+          <div>
+            <label className="sse-input-label" htmlFor="profile-username">
+              Benutzername
+            </label>
+            <div className="relative">
+              <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-brand-soft">
+                @
+              </span>
+              <input
+                id="profile-username"
+                value={username}
+                onChange={(event) =>
+                  setUsername(event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))
+                }
+                className="sse-input pl-8"
+                placeholder="benutzername"
+                maxLength={20}
+                disabled={saving}
+              />
+            </div>
+            <p className="mt-1 text-xs text-mist">
+              Andere finden dich nur über diesen genauen Benutzernamen für private Chats.
+            </p>
           </div>
           <div>
             <label className="sse-input-label" htmlFor="profile-about">
@@ -334,13 +373,9 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant }) => {
         >
           www.staryak.chat
         </a>
-        {variant === 'web' ? (
-          <a href={MOBILE_ROUTE} className="font-semibold text-brand-soft hover:underline">
-            Android-Ansicht öffnen
-          </a>
-        ) : (
+        {variant === 'mobile' ? (
           <p className="text-xs text-mist">Du nutzt die StarYak-Ansicht für Android.</p>
-        )}
+        ) : null}
       </section>
 
       <section className="sse-card flex flex-col gap-3 p-5">

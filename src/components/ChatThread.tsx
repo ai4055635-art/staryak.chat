@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, MessageCircle, Send, Loader2 } from 'lucide-react';
-import type { Channel, PublicProfile } from '../types';
+import type { ChatSummary, PublicProfile } from '../types';
 import type { Profile } from '../state/AuthContext';
 import { useMessages } from '../hooks/useMessages';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
@@ -9,7 +9,7 @@ import { Avatar } from './Avatar';
 import { ConnectionBadge, ConnectionBanner, EmptyState, ErrorState } from './StateViews';
 
 interface ChatThreadProps {
-  channel: Channel;
+  chat: ChatSummary;
   currentUserId: string;
   ownProfile: Profile | null;
   variant: 'web' | 'mobile';
@@ -17,16 +17,24 @@ interface ChatThreadProps {
 }
 
 export const ChatThread: React.FC<ChatThreadProps> = ({
-  channel,
+  chat,
   currentUserId,
   ownProfile,
   variant,
   onBack,
 }) => {
   const { messages, profiles, loading, error, connection, reload, sendMessage } = useMessages(
-    channel.id,
+    chat.id,
     true
   );
+  const chatName =
+    chat.kind === 'direct'
+      ? chat.other_name?.trim() || 'Direkter Chat'
+      : chat.title?.trim() || 'Private Gruppe';
+  const chatSubtitle =
+    chat.kind === 'direct'
+      ? 'Private Unterhaltung · nur für Mitglieder sichtbar'
+      : `Private Gruppe · ${chat.member_count} Mitglied${chat.member_count === 1 ? '' : 'er'}`;
   const online = useNetworkStatus();
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -46,13 +54,13 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
     setDraft('');
     setSendError(null);
     previousCountRef.current = 0;
-  }, [channel.id]);
+  }, [chat.id]);
 
   useEffect(() => {
     if (loading) return;
     const frame = window.requestAnimationFrame(() => scrollToBottom(false));
     return () => window.cancelAnimationFrame(frame);
-  }, [loading, channel.id]);
+  }, [loading, chat.id]);
 
   useEffect(() => {
     if (messages.length === 0) return;
@@ -128,7 +136,7 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
     : 'sse-card flex h-full min-h-0 flex-col overflow-hidden';
 
   return (
-    <section className={rootClass} aria-label={`Chat ${channel.name}`}>
+    <section className={rootClass} aria-label={`Chat ${chatName}`}>
       <header
         className={`flex shrink-0 items-center gap-2 border-b border-line px-3 pb-3 sm:px-5 ${
           isMobile ? 'sy-tap' : 'py-3.5'
@@ -147,11 +155,9 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
         ) : null}
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-base font-extrabold text-snow sm:text-lg">
-            {channel.name}
+            {chatName}
           </h2>
-          <p className="truncate text-xs text-mist">
-            {channel.description || 'Echtzeit-Chat über Supabase'}
-          </p>
+          <p className="truncate text-xs text-mist">{chatSubtitle}</p>
         </div>
         <ConnectionBadge online={online} connection={connection} />
       </header>
@@ -193,7 +199,7 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
           <EmptyState
             icon={MessageCircle}
             title="Noch keine Nachrichten"
-            text={`Schreibe die erste Nachricht in „${channel.name}“.`}
+            text={`Schreibe die erste Nachricht in „${chatName}“.`}
           />
         ) : (
           <div className="flex flex-col gap-2.5">
@@ -283,7 +289,7 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={handleKeyDown}
             onFocus={() => window.setTimeout(() => scrollToBottom(false), 250)}
-            placeholder={`Nachricht an ${channel.name}…`}
+            placeholder={`Nachricht an ${chatName}…`}
             rows={1}
             maxLength={4000}
             enterKeyHint="send"
