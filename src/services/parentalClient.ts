@@ -62,14 +62,18 @@ export async function sendParentalOtpEmail(
 
   let emailId = data.emailId;
   if (data.email?.to && data.email?.subject) {
-    const mailRes = await queueRawFirebaseTriggerEmail({
-      toEmail: data.email.to,
-      replyTo: data.email.replyTo || 'no-reply@staryak.chat',
-      subject: data.email.subject,
-      text: data.email.text,
-      html: data.email.html,
-    });
-    emailId = mailRes.id;
+    try {
+      const mailRes = await queueRawFirebaseTriggerEmail({
+        toEmail: data.email.to,
+        replyTo: data.email.replyTo || 'no-reply@staryak.chat',
+        subject: data.email.subject,
+        text: data.email.text,
+        html: data.email.html,
+      });
+      emailId = mailRes.id;
+    } catch {
+      // ignore client outbox errors if trigger email extension is not installed
+    }
   }
 
   return {
@@ -77,6 +81,7 @@ export async function sendParentalOtpEmail(
     emailId,
     otpToken: data.otpToken,
     expiresAt: data.expiresAt,
+    mockOtpCode: data.mockOtpCode,
   };
 }
 

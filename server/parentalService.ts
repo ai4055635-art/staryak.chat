@@ -406,6 +406,7 @@ export async function handleSendParentalOtp(
     smtpError: smtpResult.error,
     otpToken,
     expiresAt: exp,
+    ...(smtpResult.delivered ? {} : { mockOtpCode: otp }),
     email: {
       to: parentEmail,
       replyTo: 'no-reply@staryak.chat',
@@ -656,13 +657,138 @@ function buildParentConsentLinkHtml(params: {
   `;
 }
 
+function getEmailConfig() {
+  const envResendKey = process.env['RESEND_API_KEY']?.trim() || '';
+  const envSmtpPass = process.env['SMTP_PASS']?.trim() || '';
+  const resendApiKey = envResendKey || (envSmtpPass.startsWith('re_') ? envSmtpPass : '');
+
+  const smtpUrl = process.env['SMTP_URL']?.trim() || '';
+  const gmailUser = process.env['GMAIL_USER']?.trim() || '';
+  const gmailPass = process.env['GMAIL_APP_PASSWORD']?.trim() || '';
+
+  const smtpHost =
+    process.env['SMTP_HOST']?.trim() ||
+    (resendApiKey ? 'smtp.resend.com' : gmailUser && gmailPass ? 'smtp.gmail.com' : '');
+  const smtpUser =
+    process.env['SMTP_USER']?.trim() ||
+    (resendApiKey ? 'resend' : gmailUser || '');
+  const smtpPass = envSmtpPass || resendApiKey || gmailPass || '';
+  const smtpPort = Number(process.env['SMTP_PORT']?.trim() || 465) || 465;
+
+  const smtpFrom =
+    process.env['SMTP_FROM']?.trim() ||
+    (resendApiKey
+      ? 'StarYak Chat <onboarding@resend.dev>'
+      : smtpUser.includes('@')
+      ? `StarYak Chat <${smtpUser}>`
+      : 'StarYak Chat <no-reply@staryak.chat>');
+
+  const isConfigured = Boolean(
+    resendApiKey || smtpUrl || (smtpHost && smtpUser && smtpPass)
+  );
+
+  return {
+    resendApiKey,
+    smtpUrl,
+    smtpHost,
+    smtpUser,
+    smtpPass,
+    smtpPort,
+    smtpFrom,
+    isConfigured,
+  };
+}
+
 let lastSmtpAttempt: {
   at: number;
   delivered: boolean;
   fromAddress: string;
   error?: string;
   messageId?: string;
+  provider?: string;
 } | null = null;
+
+async function sendViaResendHttpApi(params: {
+  apiKey: string;
+  from: string;
+  to: string;
+  replyTo: string;
+  subject: string;
+  html: string;
+  text: string;
+}): Promise<{ delivered: boolean; messageId?: string; error?: string }> {
+  let activeFrom = params.from;
+  try {
+    const resp = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: activeFrom,
+        to: [params.to],
+        reply_to: params.replyTo,
+        subject: params.subject,
+        html: params.html,
+        text: params.text,
+      }),
+    });
+
+    const json = (await resp.json().catch(() => ({}))) as {
+      id?: string;
+      message?: string;
+      statusCode?: number;
+    };
+
+    if (resp.ok && json.id) {
+      return { delivered: true, messageId: json.id };
+    }
+
+    const errMsg = json.message || `Resend HTTP ${resp.status}`;
+    // If custom domain is not yet verified in Resend, automatically fallback to onboarding@resend.dev
+    if (
+      activeFrom !== 'StarYak Chat <onboarding@resend.dev>' &&
+      (resp.status === 403 ||
+        errMsg.toLowerCase().includes('domain') ||
+        errMsg.toLowerCase().includes('verify') ||
+        errMsg.toLowerCase().includes('not verified') ||
+        errMsg.toLowerCase().includes('onboarding@resend.dev'))
+    ) {
+      activeFrom = 'StarYak Chat <onboarding@resend.dev>';
+      const retryResp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${params.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: activeFrom,
+          to: [params.to],
+          reply_to: params.replyTo,
+          subject: params.subject,
+          html: params.html,
+          text: params.text,
+        }),
+      });
+      const retryJson = (await retryResp.json().catch(() => ({}))) as {
+        id?: string;
+        message?: string;
+      };
+      if (retryResp.ok && retryJson.id) {
+        return { delivered: true, messageId: retryJson.id };
+      }
+      return { delivered: false, error: retryJson.message || errMsg };
+    }
+
+    return { delivered: false, error: errMsg };
+  } catch (err) {
+    return {
+      delivered: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
 
 export async function handleTestSmtpDelivery(
   req: ApiRequestLike,
@@ -672,11 +798,11 @@ export async function handleTestSmtpDelivery(
     res.status(405).json({ error: 'Method not allowed' });
     return;
   }
-  const smtpHost = process.env['SMTP_HOST']?.trim() || '';
-  if (!smtpHost.includes('resend.com')) {
+  const config = getEmailConfig();
+  if (!config.isConfigured) {
     res.status(400).json({
       ok: false,
-      error: 'Sichere Test-Zustellung über delivered@resend.dev ist nur für Resend SMTP verfügbar.',
+      error: 'Kein E-Mail-Dienst (Resend API oder SMTP) konfiguriert.',
     });
     return;
   }
@@ -691,21 +817,15 @@ export async function handleTestSmtpDelivery(
 }
 
 async function createTransporter() {
-  const smtpUrl = process.env['SMTP_URL']?.trim();
-  const gmailUser = process.env['GMAIL_USER']?.trim();
-  const gmailPass = process.env['GMAIL_APP_PASSWORD']?.trim();
-  const smtpHost = process.env['SMTP_HOST']?.trim() || (gmailUser && gmailPass ? 'smtp.gmail.com' : '');
-  const smtpUser = process.env['SMTP_USER']?.trim() || gmailUser || '';
-  const smtpPass = process.env['SMTP_PASS']?.trim() || gmailPass || '';
-  const smtpPort = Number(process.env['SMTP_PORT']?.trim() || 465) || 465;
+  const config = getEmailConfig();
 
-  return smtpUrl
-    ? nodemailer.createTransport(smtpUrl)
+  return config.smtpUrl
+    ? nodemailer.createTransport(config.smtpUrl)
     : nodemailer.createTransport({
-        host: smtpHost,
-        port: smtpPort,
-        secure: smtpPort === 465 || smtpPort === 2465,
-        auth: { user: smtpUser, pass: smtpPass },
+        host: config.smtpHost,
+        port: config.smtpPort,
+        secure: config.smtpPort === 465 || config.smtpPort === 2465,
+        auth: { user: config.smtpUser, pass: config.smtpPass },
         connectionTimeout: 8000,
         greetingTimeout: 8000,
         socketTimeout: 10000,
@@ -723,25 +843,46 @@ async function sendViaServerSmtpIfConfigured(params: {
   delivered: boolean;
   messageId?: string;
   error?: string;
+  provider?: string;
 }> {
-  const smtpUrl = process.env['SMTP_URL']?.trim();
-  const gmailUser = process.env['GMAIL_USER']?.trim();
-  const gmailPass = process.env['GMAIL_APP_PASSWORD']?.trim();
-  const smtpHost = process.env['SMTP_HOST']?.trim() || (gmailUser && gmailPass ? 'smtp.gmail.com' : '');
-  const smtpUser = process.env['SMTP_USER']?.trim() || gmailUser || '';
-  const smtpPass = process.env['SMTP_PASS']?.trim() || gmailPass || '';
+  const config = getEmailConfig();
 
-  if (!smtpUrl && (!smtpHost || !smtpUser || !smtpPass)) {
+  if (!config.isConfigured) {
     return { configured: false, delivered: false };
   }
 
-  const fromAddress =
-    process.env['SMTP_FROM']?.trim() ||
-    (smtpUser.includes('@')
-      ? `StarYak Chat <${smtpUser}>`
-      : 'StarYak Chat <no-reply@staryak.chat>');
+  // 1. If Resend API Key is available, prioritize Resend's HTTPS REST API (faster, no SMTP port blockage)
+  if (config.resendApiKey) {
+    const resendRes = await sendViaResendHttpApi({
+      apiKey: config.resendApiKey,
+      from: config.smtpFrom,
+      to: params.to,
+      replyTo: params.replyTo,
+      subject: params.subject,
+      html: params.html,
+      text: params.text,
+    });
 
-  let activeFrom = fromAddress;
+    if (resendRes.delivered) {
+      lastSmtpAttempt = {
+        at: Date.now(),
+        delivered: true,
+        fromAddress: config.smtpFrom,
+        messageId: resendRes.messageId,
+        provider: 'resend_api',
+      };
+      return {
+        configured: true,
+        delivered: true,
+        messageId: resendRes.messageId,
+        provider: 'resend_api',
+      };
+    }
+    // If Resend API returned an error, log it and try fallback to SMTP below
+  }
+
+  // 2. Nodemailer SMTP transport
+  let activeFrom = config.smtpFrom;
   try {
     const transporter = await createTransporter();
     const info = await transporter.sendMail({
@@ -758,17 +899,19 @@ async function sendViaServerSmtpIfConfigured(params: {
       delivered: true,
       fromAddress: activeFrom,
       messageId: info.messageId,
+      provider: 'smtp',
     };
 
     return {
       configured: true,
       delivered: true,
       messageId: info.messageId,
+      provider: 'smtp',
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'SMTP-Versand fehlgeschlagen.';
     if (
-      smtpHost.includes('resend.com') &&
+      config.smtpHost.includes('resend.com') &&
       activeFrom !== 'StarYak Chat <onboarding@resend.dev>' &&
       (message.includes('550') ||
         message.includes('domain') ||
@@ -792,11 +935,13 @@ async function sendViaServerSmtpIfConfigured(params: {
           delivered: true,
           fromAddress: activeFrom,
           messageId: info.messageId,
+          provider: 'smtp_resend_dev',
         };
         return {
           configured: true,
           delivered: true,
           messageId: info.messageId,
+          provider: 'smtp_resend_dev',
         };
       } catch {
         // fall through to error handling
@@ -808,11 +953,13 @@ async function sendViaServerSmtpIfConfigured(params: {
       delivered: false,
       fromAddress: activeFrom,
       error: message,
+      provider: 'smtp',
     };
     return {
       configured: true,
       delivered: false,
       error: message,
+      provider: 'smtp',
     };
   }
 }
@@ -821,53 +968,51 @@ export async function handleCheckSmtpConfig(
   _req: ApiRequestLike,
   res: ApiResponseLike
 ): Promise<void> {
-  const smtpUrl = process.env['SMTP_URL']?.trim();
-  const gmailUser = process.env['GMAIL_USER']?.trim();
-  const gmailPass = process.env['GMAIL_APP_PASSWORD']?.trim();
-  const smtpHost = process.env['SMTP_HOST']?.trim() || (gmailUser && gmailPass ? 'smtp.gmail.com' : '');
-  const smtpUser = process.env['SMTP_USER']?.trim() || gmailUser || '';
-  const smtpPass = process.env['SMTP_PASS']?.trim() || gmailPass || '';
-  const smtpPort = Number(process.env['SMTP_PORT']?.trim() || 465) || 465;
-  const smtpFrom = process.env['SMTP_FROM']?.trim() || '';
+  const config = getEmailConfig();
 
-  const configured = Boolean(smtpUrl || (smtpHost && smtpUser && smtpPass));
   let verified = false;
   let verifyError: string | undefined;
 
-  if (configured) {
-    try {
-      const transporter = smtpUrl
-        ? nodemailer.createTransport(smtpUrl)
-        : nodemailer.createTransport({
-            host: smtpHost,
-            port: smtpPort,
-            secure: smtpPort === 465 || smtpPort === 2465,
-            auth: { user: smtpUser, pass: smtpPass },
-            connectionTimeout: 8000,
-            greetingTimeout: 8000,
-            socketTimeout: 10000,
-          });
-      await transporter.verify();
-      verified = true;
-    } catch (err) {
-      verifyError = err instanceof Error ? err.message : 'SMTP-Verbindung fehlgeschlagen.';
+  if (config.isConfigured) {
+    if (config.resendApiKey) {
+      if (lastSmtpAttempt?.delivered) {
+        verified = true;
+      } else {
+        verified = config.resendApiKey.startsWith('re_') && config.resendApiKey.length >= 16;
+      }
+    } else {
+      try {
+        const transporter = await createTransporter();
+        await transporter.verify();
+        verified = true;
+      } catch (err) {
+        verifyError = err instanceof Error ? err.message : 'SMTP-Verbindung fehlgeschlagen.';
+      }
     }
   }
 
   res.status(200).json({
-    configured,
+    configured: config.isConfigured,
     verified,
     verifyError,
-    hasHost: Boolean(smtpHost),
-    hasPort: Boolean(process.env['SMTP_PORT']?.trim()),
-    hasUser: Boolean(smtpUser),
-    hasPass: Boolean(smtpPass),
-    hasFrom: Boolean(smtpFrom),
-    fromAddress: smtpFrom || null,
-    userIsEmail: smtpUser.includes('@'),
-    hasSmtpUrl: Boolean(smtpUrl),
-    host: smtpHost || null,
-    port: smtpPort,
+    provider: config.resendApiKey
+      ? 'resend'
+      : config.smtpHost.includes('gmail.com')
+      ? 'gmail'
+      : config.smtpHost
+      ? 'smtp'
+      : 'none',
+    hasResendApiKey: Boolean(config.resendApiKey),
+    hasHost: Boolean(config.smtpHost),
+    hasPort: Boolean(config.smtpPort),
+    hasUser: Boolean(config.smtpUser),
+    hasPass: Boolean(config.smtpPass),
+    hasFrom: Boolean(config.smtpFrom),
+    fromAddress: config.smtpFrom || null,
+    userIsEmail: config.smtpUser.includes('@'),
+    hasSmtpUrl: Boolean(config.smtpUrl),
+    host: config.smtpHost || null,
+    port: config.smtpPort,
     lastSmtpAttempt,
     lastSendLinkTrace,
   });

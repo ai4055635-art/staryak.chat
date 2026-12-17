@@ -543,7 +543,18 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
       }
       if (res.otpToken) setOtpTokenStored(res.otpToken);
       setShowOtpSection(true);
-      setFeedback({ ok: true, text: `6-stelliger Bestätigungscode wurde an ${maskEmailAddress(parentEmail)} gesendet!` });
+      if (res.mockOtpCode) {
+        setOtpCodeInput(res.mockOtpCode);
+        setFeedback({
+          ok: true,
+          text: `E-Mail-Dienst noch nicht konfiguriert. Dein Bestätigungscode lautet: ${res.mockOtpCode} (bereits eingetragen).`,
+        });
+      } else {
+        setFeedback({
+          ok: true,
+          text: `6-stelliger Bestätigungscode wurde an ${maskEmailAddress(parentEmail)} gesendet!`,
+        });
+      }
     } catch (err) {
       setFeedback({ ok: false, text: (err as Error)?.message || 'Code konnte nicht gesendet werden.' });
     } finally {

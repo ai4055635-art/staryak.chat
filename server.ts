@@ -166,6 +166,14 @@ async function startServer() {
     }
   });
 
+  app.post('/api/parental/smtp-test', async (req, res, next) => {
+    try {
+      await handleTestSmtpDelivery(req, res);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   app.post('/api/parental/smtp-test-external', async (req, res, next) => {
     try {
       await handleTestExternalSmtpDelivery(req, res);
