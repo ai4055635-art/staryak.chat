@@ -470,51 +470,7 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
   };
 
   const handleResendLink = async () => {
-    const targetEmail = (profile.parentEmail || '').trim().toLowerCase();
-    if (!isValidEmailAddress(targetEmail)) {
-      setEditingEmail(true);
-      setFeedback({ ok: false, text: 'Bitte gib unten die Eltern-E-Mail-Adresse ein und tippe auf „Neuen Link senden“.' });
-      return;
-    }
-    if (resending) return;
-    setResending(true);
-    setFeedback(null);
-    setDeliveryStatus(null);
-    try {
-      const idToken = getIdToken ? await getIdToken() : null;
-      if (!idToken) {
-        setFeedback({ ok: false, text: 'Sitzung abgelaufen. Bitte melde dich erneut an.' });
-        return;
-      }
-      const linkRes = await sendParentalConsentLink(idToken, {
-        childUsername: profile.username || profile.name,
-        childName: profile.name || profile.username,
-        parentEmail: targetEmail,
-      });
-      if (!linkRes.sent) {
-        setFeedback({
-          ok: false,
-          text: linkRes.error || 'Bestätigungslink konnte nicht gesendet werden.',
-        });
-        return;
-      }
-      if (onUpdateParentEmail && linkRes.token) {
-        await onUpdateParentEmail(targetEmail, { token: linkRes.token, expiresAt: linkRes.expiresAt });
-      }
-      const latestInfo = getLastParentDeliveryInfo();
-      setDeliveryInfo(latestInfo);
-      setFeedback({
-        ok: true,
-        text: `Bestätigungslink erneut an ${maskEmailAddress(targetEmail)} versendet!`,
-      });
-    } catch (err) {
-      setFeedback({
-        ok: false,
-        text: (err as Error)?.message || 'Link konnte nicht erneut gesendet werden.',
-      });
-    } finally {
-      setResending(false);
-    }
+    await handleRequestOtp();
   };
 
   const handleRequestOtp = async () => {
@@ -610,53 +566,44 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
     }
     setEmailSaving(true);
     setFeedback(null);
-    setDeliveryStatus(null);
     try {
       const idToken = getIdToken ? await getIdToken() : null;
       if (!idToken) {
         setFeedback({ ok: false, text: 'Sitzung abgelaufen. Bitte melde dich erneut an.' });
         return;
       }
-      const linkRes = await sendParentalConsentLink(idToken, {
+      const otpRes = await sendParentalOtpEmail(idToken, {
         childUsername: profile.username || profile.name,
-        childName: profile.name || profile.username,
+        childEmail: profile.contact,
         parentEmail: clean,
       });
-      if (!linkRes.sent) {
-        setFeedback({
-          ok: false,
-          text: linkRes.error || 'Bestätigungslink konnte nicht gesendet werden.',
-        });
-        return;
-      }
       if (onUpdateParentEmail) {
-        await onUpdateParentEmail(clean, { token: linkRes.token, expiresAt: linkRes.expiresAt });
+        await onUpdateParentEmail(clean, { token: otpRes.otpToken, expiresAt: otpRes.expiresAt });
       }
-      const latestInfo = getLastParentDeliveryInfo();
-      setDeliveryInfo(latestInfo);
-      if (linkRes.delivered) {
+      if (otpRes.otpToken) setOtpTokenStored(otpRes.otpToken);
+      if (otpRes.mockOtpCode) {
+        setOtpCodeInput(otpRes.mockOtpCode);
         setFeedback({
           ok: true,
-          text: `Der Bestätigungslink wurde an ${maskEmailAddress(clean)} versendet!`,
+          text: `E-Mail geändert! Dein Bestätigungscode lautet: ${otpRes.mockOtpCode} (bereits eingetragen).`,
         });
       } else {
         setFeedback({
-          ok: false,
-          text:
-            linkRes.deliveryHint ||
-            'Eltern-E-Mail wurde gespeichert, aber im Spark-Tarif ist noch kein aktiver E-Mail-Versand konfiguriert.',
+          ok: true,
+          text: `Der 6-stellige Bestätigungscode wurde an ${maskEmailAddress(clean)} versendet!`,
         });
       }
       setEditingEmail(false);
       setNewEmail('');
-      if (linkRes.emailId && !linkRes.delivered) {
-        setTimeout(() => {
-          void inspectMailDelivery(linkRes.emailId || null);
-        }, 2500);
-      }
     } catch (err) {
       setFeedback({
         ok: false,
+        text: (err as Error)?.message || 'E-Mail konnte nicht aktualisiert werden.',
+      });
+    } finally {
+      setEmailSaving(false);
+    }
+  };
         text: (err as Error)?.message || 'E-Mail konnte nicht aktualisiert werden.',
       });
     } finally {

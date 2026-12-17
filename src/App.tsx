@@ -68,6 +68,7 @@ import {
 import {
   checkMyParentConsentStatus,
   sendParentalConsentLink,
+  sendParentalOtpEmail,
 } from './services/parentalClient';
 import { LandingOnboarding, RegisterAccountPayload } from './components/LandingOnboarding';
 import {
@@ -720,23 +721,24 @@ export default function App() {
       if (isMinor && payload.parentEmail) {
         try {
           const idToken = await cred.user.getIdToken();
-          const linkRes = await sendParentalConsentLink(idToken, {
+          const otpRes = await sendParentalOtpEmail(idToken, {
             childUsername: cleanHandle,
-            childName: payload.name,
+            childEmail: payload.contact,
             parentEmail: payload.parentEmail,
+            birthDate: payload.birthDate,
           });
-          parentInviteSent = Boolean(linkRes.sent && linkRes.delivered !== false);
-          parentInviteError = linkRes.deliveryHint || linkRes.error;
-          if (linkRes.token) {
-            newProfile.parentConsentToken = linkRes.token;
-            newProfile.parentTokenExpiresAt = linkRes.expiresAt;
+          parentInviteSent = Boolean(otpRes.sent);
+          parentInviteError = otpRes.error;
+          if (otpRes.otpToken) {
+            newProfile.parentConsentToken = otpRes.otpToken;
+            newProfile.parentTokenExpiresAt = otpRes.expiresAt;
             await saveProfileToFirestore(cred.user.uid, newProfile).catch(() => {});
           }
         } catch (inviteErr) {
           parentInviteError =
             inviteErr instanceof Error
               ? inviteErr.message
-              : 'Bestätigungslink an Eltern konnte nicht gesendet werden.';
+              : 'Bestätigungscode an Eltern konnte nicht gesendet werden.';
         }
       }
 
@@ -1195,21 +1197,21 @@ export default function App() {
             return { sent: false, error: 'Bitte melde dich erneut an.' };
           }
           const idToken = await user.getIdToken();
-          const linkRes = await sendParentalConsentLink(idToken, {
+          const otpRes = await sendParentalOtpEmail(idToken, {
             childUsername: storeRef.current.profile.username || storeRef.current.profile.name,
-            childName: storeRef.current.profile.name || storeRef.current.profile.username,
+            childEmail: storeRef.current.profile.contact,
             parentEmail,
           });
-          if (linkRes.token) {
+          if (otpRes.otpToken) {
             await updateProfile({
               parentEmail,
-              parentConsentToken: linkRes.token,
-              parentTokenExpiresAt: linkRes.expiresAt,
+              parentConsentToken: otpRes.otpToken,
+              parentTokenExpiresAt: otpRes.expiresAt,
             }).catch(() => {});
           }
           return {
-            sent: Boolean(linkRes.sent && linkRes.delivered !== false),
-            error: linkRes.deliveryHint || linkRes.error,
+            sent: Boolean(otpRes.sent),
+            error: otpRes.error,
           };
         }}
         onReturnToChat={
