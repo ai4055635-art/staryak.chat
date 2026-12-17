@@ -43,6 +43,7 @@ interface AuthContextValue {
   profileError: string | null;
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string, displayName: string) => Promise<SignUpResult>;
+  resendConfirmation: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
   updateProfile: (patch: ProfilePatch) => Promise<void>;
   refreshProfile: () => Promise<void>;
@@ -211,6 +212,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     []
   );
 
+  const resendConfirmation = useCallback(async (email: string) => {
+    if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) throw new Error('Bitte gib zuerst deine E-Mail-Adresse ein.');
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: cleanEmail,
+      options: {
+        emailRedirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+      },
+    });
+    if (error) throw new Error(mapAuthError(error));
+  }, []);
+
   const signOut = useCallback(async () => {
     if (!supabase) return;
     const { error } = await supabase.auth.signOut();
@@ -285,6 +300,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       profileError,
       signIn,
       signUp,
+      resendConfirmation,
       signOut,
       updateProfile,
       refreshProfile,
@@ -298,6 +314,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       profileError,
       signIn,
       signUp,
+      resendConfirmation,
       signOut,
       updateProfile,
       refreshProfile,

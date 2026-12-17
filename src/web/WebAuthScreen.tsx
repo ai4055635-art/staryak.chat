@@ -20,7 +20,7 @@ import { Alert, ConfigMissingState, ConnectionBanner } from '../components/State
 type AuthTab = 'login' | 'register' | 'qr';
 
 export const WebAuthScreen: React.FC = () => {
-  const { status, signIn, signUp, requestPasswordReset } = useAuth();
+  const { status, signIn, signUp, resendConfirmation, requestPasswordReset } = useAuth();
   const online = useNetworkStatus();
 
   const [tab, setTab] = useState<AuthTab>('login');
@@ -84,6 +84,26 @@ export const WebAuthScreen: React.FC = () => {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Registrierung fehlgeschlagen.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResend = async () => {
+    if (!email.trim()) {
+      setError('Bitte gib zuerst deine E-Mail-Adresse ein.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setInfo(null);
+    try {
+      await resendConfirmation(email);
+      setInfo(
+        `Wir haben dir eine neue Bestätigungs-E-Mail an ${email.trim()} gesendet. Bitte prüfe auch deinen Spam-Ordner.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'E-Mail konnte nicht gesendet werden.');
     } finally {
       setBusy(false);
     }
@@ -320,6 +340,14 @@ export const WebAuthScreen: React.FC = () => {
                     <LogIn className="h-5 w-5" />
                   )}
                   Anmelden
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleResend()}
+                  disabled={busy || !online}
+                  className="sse-btn-ghost sy-tap w-full text-sm"
+                >
+                  Bestätigungs-E-Mail erneut senden
                 </button>
               </form>
             )

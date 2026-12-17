@@ -58,6 +58,15 @@ export function mapAuthError(error: unknown): string {
   ) {
     return 'Zu viele Versuche. Bitte warte kurz und versuche es erneut.';
   }
+  if (
+    text.includes('error sending confirmation email') ||
+    text.includes('error sending recovery email') ||
+    text.includes('error sending change email') ||
+    text.includes('error sending magic link') ||
+    text.includes('smtp')
+  ) {
+    return 'Die Bestätigungs-E-Mail konnte nicht gesendet werden. Der E-Mail-Versand des Supabase-Projekts ist nicht korrekt eingerichtet. Bitte versuche es später erneut oder wende dich an den Betreiber.';
+  }
   if (code === 'signup_disabled' || text.includes('signups not allowed')) {
     return 'Die Registrierung ist in Supabase derzeit deaktiviert.';
   }

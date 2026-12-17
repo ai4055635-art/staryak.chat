@@ -16,7 +16,7 @@ import { QrScanner, type QrScanResult } from '../components/QrScanner';
 import { Alert, ConnectionBanner } from '../components/StateViews';
 
 export const MobileLoginScreen: React.FC = () => {
-  const { signIn, signUp } = useAuth();
+  const { signIn, signUp, resendConfirmation } = useAuth();
   const online = useNetworkStatus();
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -136,6 +136,27 @@ export const MobileLoginScreen: React.FC = () => {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : mapAuthError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResend = async () => {
+    if (!email.trim()) {
+      setError('Bitte gib zuerst deine E-Mail-Adresse ein.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setInfo(null);
+    setQrStatus(null);
+    try {
+      await resendConfirmation(email);
+      setInfo(
+        `Wir haben dir eine neue Bestätigungs-E-Mail an ${email.trim()} gesendet. Bitte prüfe auch deinen Spam-Ordner.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'E-Mail konnte nicht gesendet werden.');
     } finally {
       setBusy(false);
     }
@@ -283,6 +304,16 @@ export const MobileLoginScreen: React.FC = () => {
                 )}
                 {mode === 'login' ? 'Anmelden' : 'Konto erstellen'}
               </button>
+              {mode === 'login' ? (
+                <button
+                  type="button"
+                  onClick={() => void handleResend()}
+                  disabled={busy || !online}
+                  className="sse-btn-ghost sy-tap w-full text-sm"
+                >
+                  Bestätigungs-E-Mail erneut senden
+                </button>
+              ) : null}
             </form>
 
             <p className="text-center text-xs leading-relaxed text-mist">
