@@ -164,7 +164,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [summaryText, setSummaryText] = useState<string | null>(null);
 
-  // Email composer state (Resend)
+  // Email composer state (Firebase Trigger Email)
   const [emailModalMsg, setEmailModalMsg] = useState<ChatMessage | null>(null);
   const [emailTo, setEmailTo] = useState('');
   const [emailSubject, setEmailSubject] = useState('');

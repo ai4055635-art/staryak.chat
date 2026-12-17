@@ -255,7 +255,10 @@ export default function App() {
           if (isWaitingMinor) {
             try {
               const idToken = await user.getIdToken();
-              const statusRes = await checkMyParentConsentStatus(idToken);
+              const statusRes = await checkMyParentConsentStatus(
+                idToken,
+                finalProfile.parentConsentToken
+              );
               if (statusRes.status === 'approved') {
                 finalProfile = {
                   ...finalProfile,
@@ -590,7 +593,10 @@ export default function App() {
         if (isWaitingMinor) {
           try {
             const idToken = await cred.user.getIdToken();
-            const statusRes = await checkMyParentConsentStatus(idToken);
+            const statusRes = await checkMyParentConsentStatus(
+              idToken,
+              hydratedProfile.parentConsentToken
+            );
             if (statusRes.status === 'approved') {
               hydratedProfile = {
                 ...hydratedProfile,
@@ -1171,8 +1177,12 @@ export default function App() {
           }).catch(() => {});
           notify('Eltern-Bestätigung erfolgreich! Dein Chat-Zugang ist jetzt freigeschaltet.');
         }}
-        onUpdateParentEmail={async (newEmail) => {
-          await updateProfile({ parentEmail: newEmail });
+        onUpdateParentEmail={async (newEmail, tokenInfo) => {
+          await updateProfile({
+            parentEmail: newEmail,
+            ...(tokenInfo?.token ? { parentConsentToken: tokenInfo.token } : {}),
+            ...(tokenInfo?.expiresAt ? { parentTokenExpiresAt: tokenInfo.expiresAt } : {}),
+          });
         }}
         onDeleteAccount={handleDeletePendingAccount}
         onSignOut={handleSignOut}

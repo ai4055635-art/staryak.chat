@@ -93,6 +93,49 @@ export function buildMailtoHref(toEmail: string, subject: string, bodyText: stri
   return `mailto:${cleanTo}?subject=${cleanSubject}&body=${cleanBody}`;
 }
 
+export async function queueRawFirebaseTriggerEmail(params: {
+  toEmail: string;
+  subject: string;
+  text: string;
+  html: string;
+  replyTo?: string;
+}): Promise<{ id: string }> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Bitte melde dich zuerst bei Firebase an.');
+  }
+
+  const toEmail = params.toEmail.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
+    throw new Error('Bitte gib eine gültige Empfänger-E-Mail-Adresse ein.');
+  }
+
+  const mailId = `mail-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const docPath = `mail/${mailId}`;
+
+  const payload: Record<string, unknown> = {
+    ownerId: user.uid,
+    to: [toEmail.slice(0, 120)],
+    message: {
+      subject: params.subject.slice(0, 200),
+      text: params.text.slice(0, 8000),
+      html: params.html.slice(0, 16000),
+    },
+    createdAt: serverTimestamp(),
+  };
+
+  if (params.replyTo && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(params.replyTo.trim())) {
+    payload.replyTo = params.replyTo.trim().toLowerCase().slice(0, 120);
+  }
+
+  try {
+    await setDoc(doc(db, 'mail', mailId), payload);
+    return { id: mailId };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}
+
 export async function queueFirebaseTriggerEmail(params: {
   toEmail: string;
   subject: string;
@@ -141,31 +184,16 @@ export async function queueFirebaseTriggerEmail(params: {
     `<p style="margin:0 0 12px;white-space:pre-line;">${escapeHtml(text)}</p>${eventBlock}${inviteButton}`
   );
 
-  const mailId = `mail-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const docPath = `mail/${mailId}`;
+  const res = await queueRawFirebaseTriggerEmail({
+    toEmail,
+    subject,
+    text,
+    html,
+    replyTo: params.replyTo,
+  });
 
-  const payload: Record<string, unknown> = {
-    ownerId: user.uid,
-    to: [toEmail.slice(0, 120)],
-    message: {
-      subject,
-      text,
-      html,
-    },
-    createdAt: serverTimestamp(),
+  return {
+    id: res.id,
+    mailtoHref: buildMailtoHref(toEmail, subject, text),
   };
-
-  if (params.replyTo && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(params.replyTo.trim())) {
-    payload.replyTo = params.replyTo.trim().toLowerCase().slice(0, 120);
-  }
-
-  try {
-    await setDoc(doc(db, 'mail', mailId), payload);
-    return {
-      id: mailId,
-      mailtoHref: buildMailtoHref(toEmail, subject, text),
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, docPath);
-  }
 }

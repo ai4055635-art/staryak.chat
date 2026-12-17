@@ -3,10 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import {
-  calculateExactAge,
-  isDisposableEmail,
-} from '../src/utils/ageAndEmail';
+import { calculateExactAge, isDisposableEmail } from '../src/utils/ageAndEmail';
 import { getAppUrl } from './oauthHelpers';
 
 export interface ApiRequestLike {
@@ -104,13 +101,6 @@ function getSigningSecret(): string | Buffer {
   if (configured && configured.length >= 16) {
     return configured;
   }
-  const resendKey = process.env.RESEND_API_KEY?.trim();
-  if (resendKey) {
-    return crypto
-      .createHmac('sha256', resendKey)
-      .update(`staryak-parent-otp:${getFirebaseProjectId()}`)
-      .digest();
-  }
   return EPHEMERAL_SIGNING_KEY;
 }
 
@@ -187,78 +177,6 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-async function sendResendEmail(params: {
-  to: string;
-  subject: string;
-  html: string;
-  text: string;
-  otpCode?: string;
-}): Promise<{ ok: boolean; error?: string; id?: string }> {
-  const apiKey = process.env.RESEND_API_KEY?.trim();
-  const configuredFrom = process.env.RESEND_FROM_EMAIL?.trim();
-  const fromEmail = configuredFrom || 'StarYak Chat <no-reply@staryak.chat>';
-
-  if (params.otpCode) {
-    console.log(`\n==================================================`);
-    console.log(`[STARYAK PARENTAL OTP EMAIL]`);
-    console.log(`From: ${fromEmail}`);
-    console.log(`To: ${params.to}`);
-    console.log(`OTP Code: ${params.otpCode}`);
-    console.log(`==================================================\n`);
-  }
-
-  if (!apiKey) {
-    console.warn('[Resend] RESEND_API_KEY not configured. Active Fallback/Mock Mode.');
-    return { ok: true, id: `mock-email-${Date.now()}` };
-  }
-
-  const sendAttempt = async (sender: string) => {
-    return fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: sender,
-        to: [params.to],
-        reply_to: 'no-reply@staryak.chat',
-        subject: params.subject,
-        html: params.html,
-        text: params.text,
-      }),
-    });
-  };
-
-  try {
-    let response = await sendAttempt(fromEmail);
-    let data = (await response.json().catch(() => ({}))) as {
-      id?: string;
-      message?: string;
-    };
-
-    if (!response.ok && fromEmail !== 'onboarding@resend.dev') {
-      console.warn(
-        `[Resend] Primary sender ${fromEmail} failed (${data.message || response.status}). Note: To send directly from @staryak.chat, verify staryak.chat in https://resend.com/domains. Retrying with onboarding@resend.dev...`
-      );
-      response = await sendAttempt('onboarding@resend.dev');
-      data = (await response.json().catch(() => ({}))) as {
-        id?: string;
-        message?: string;
-      };
-    }
-
-    if (!response.ok) {
-      console.warn(`[Resend API Error ${response.status}]:`, data.message || 'Error', '. Using fallback mode.');
-      return { ok: true, id: `mock-fallback-${Date.now()}` };
-    }
-    return { ok: true, id: data.id };
-  } catch (err) {
-    console.warn('[Resend Network Error]:', err instanceof Error ? err.message : err, '. Using fallback mode.');
-    return { ok: true, id: `mock-network-${Date.now()}` };
-  }
-}
-
 function buildParentOtpHtml(params: {
   childUsername: string;
   otpCode: string;
@@ -283,64 +201,10 @@ function buildParentOtpHtml(params: {
       </p>
       <hr style="border:none; border-top:1px solid #1E293B; margin:24px 0;" />
       <p style="font-size:12px; color:#64748B;">
-        StarYak Studios Entwicklungen · www.staryak.chat · support@sseasum.eu
+        StarYak Studios Entwicklungen · www.staryak.chat · no-reply@staryak.chat
       </p>
     </div>
   `;
-}
-
-function sendApprovalConfirmations(params: {
-  childUsername: string;
-  childEmail: string;
-  parentEmail: string;
-  verificationId: string;
-}): Promise<unknown> {
-  const safeUser = escapeHtml(params.childUsername);
-  const safeId = escapeHtml(params.verificationId);
-
-  const parentHtml = `
-    <div style="font-family: system-ui, -apple-system, sans-serif; background:#0B0E17; color:#F8FAFC; padding:28px; border-radius:16px; max-width:600px; margin:0 auto;">
-      <h2 style="margin:0 0 12px; color:#34D399;">Eltern-Bestätigung erfolgreich</h2>
-      <p style="line-height:1.6; color:#CBD5E1;">
-        Ihre Zustimmung per 6-stelligem Code für <strong>@${safeUser}</strong> wurde erfolgreich bestätigt (Bestätigungs-ID: <code>${safeId}</code>).
-      </p>
-      <p style="line-height:1.6; color:#CBD5E1;">
-        Für das Konto wurden automatisch strenge Jugendschutz-Voreinstellungen aktiviert (privates Profil, eingeschränkte Sichtbarkeit, Schutz vor unerwünschten Kontaktaufnahmen, kein Gaming-Modus).
-      </p>
-      <p style="font-size:13px; color:#94A3B8;">
-        Fragen oder Widerruf jederzeit an <a href="mailto:support@sseasum.eu" style="color:#8B9BFF;">support@sseasum.eu</a>.
-      </p>
-    </div>
-  `;
-
-  const childHtml = `
-    <div style="font-family: system-ui, -apple-system, sans-serif; background:#0B0E17; color:#F8FAFC; padding:28px; border-radius:16px; max-width:600px; margin:0 auto;">
-      <h2 style="margin:0 0 12px; color:#34D399;">Dein StarYak-Konto wurde freigeschaltet</h2>
-      <p style="line-height:1.6; color:#CBD5E1;">
-        Hallo <strong>@${safeUser}</strong>, deine Eltern-Bestätigung wurde erfolgreich abgeschlossen (Bestätigungs-ID: <code>${safeId}</code>).
-      </p>
-      <p style="line-height:1.6; color:#CBD5E1;">
-        Zu deinem Schutz sind strenge Jugendschutz-Voreinstellungen aktiv. Du kannst dich jetzt auf www.staryak.chat anmelden.
-      </p>
-    </div>
-  `;
-
-  return Promise.allSettled([
-    sendResendEmail({
-      to: params.parentEmail,
-      subject: `Eltern-Bestätigung abgeschlossen für @${params.childUsername} – StarYak Chat`,
-      html: parentHtml,
-      text: `Ihre Eltern-Bestätigung für @${params.childUsername} wurde abgeschlossen (Bestätigungs-ID: ${params.verificationId}). Bei Fragen oder Widerruf: support@sseasum.eu`,
-    }),
-    params.childEmail
-      ? sendResendEmail({
-          to: params.childEmail,
-          subject: 'Dein StarYak Chat Konto wurde freigeschaltet',
-          html: childHtml,
-          text: `Hallo @${params.childUsername}, deine Eltern-Bestätigung wurde abgeschlossen (Bestätigungs-ID: ${params.verificationId}).`,
-        })
-      : Promise.resolve(),
-  ]);
 }
 
 // ---------------------------------------------------------------------------
@@ -427,20 +291,21 @@ export async function handleSendParentalOtp(
 
   latestChallengeByUid.set(caller.uid, otpToken);
 
-  const emailRes = await sendResendEmail({
-    to: parentEmail,
-    subject: `Dein 6-stelliger Eltern-Code für StarYak Chat (@${childUsername})`,
-    html: buildParentOtpHtml({ childUsername, otpCode: otp }),
-    text: `Eltern-Bestätigung für StarYak Chat (@${childUsername}). Wenn Sie als Erziehungsberechtigter zustimmen, setzen Sie den Bestätigungshaken in der App und geben Sie diesen 6-stelligen Code ein (15 Minuten gültig): ${otp} — Bei Missbrauch oder Widerspruch: support@sseasum.eu`,
-    otpCode: otp,
-  });
+  const subject = `Dein 6-stelliger Eltern-Code für StarYak Chat (@${childUsername})`;
+  const html = buildParentOtpHtml({ childUsername, otpCode: otp });
+  const text = `Eltern-Bestätigung für StarYak Chat (@${childUsername}). Wenn Sie als Erziehungsberechtigter zustimmen, setzen Sie den Bestätigungshaken in der App und geben Sie diesen 6-stelligen Code ein (15 Minuten gültig): ${otp} — Bei Missbrauch oder Widerspruch: support@sseasum.eu`;
 
   res.status(200).json({
     sent: true,
-    emailId: emailRes.id,
     otpToken,
     expiresAt: exp,
-    mockOtpCode: otp,
+    email: {
+      to: parentEmail,
+      replyTo: 'no-reply@staryak.chat',
+      subject,
+      html,
+      text,
+    },
   });
 }
 
@@ -563,15 +428,6 @@ export async function handleVerifyParentalOtp(
 
   const verifiedAt = Date.now();
   const verificationId = `otp-${crypto.randomBytes(6).toString('hex')}`;
-
-  if (challenge.parentEmail) {
-    void sendApprovalConfirmations({
-      childUsername: challenge.childUsername,
-      childEmail: challenge.childEmail,
-      parentEmail: challenge.parentEmail,
-      verificationId,
-    });
-  }
 
   res.status(200).json({
     verified: true,
@@ -739,20 +595,27 @@ export async function handleSendParentConsentLink(
 
   const baseUrl = getAppUrl(req as any);
   const confirmationUrl = `${baseUrl}/eltern-bestaetigung?token=${encodeURIComponent(token)}`;
-
-  const emailRes = await sendResendEmail({
-    to: parentEmail,
-    subject: `StarYak Chat: Zustimmung zur Registrierung für ${childName}`,
-    html: buildParentConsentLinkHtml({ childName, confirmationUrl }),
-    text: `Eltern-Zustimmung für StarYak Chat (${childName}): Bitte öffnen Sie den Bestätigungslink innerhalb von 7 Tagen: ${confirmationUrl}`,
-  });
+  const subject = `StarYak Chat: Zustimmung zur Registrierung für ${childName}`;
+  const html = buildParentConsentLinkHtml({ childName, confirmationUrl });
+  const text = `Eltern-Zustimmung für StarYak Chat (${childName}): Bitte öffnen Sie den Bestätigungslink innerhalb von 7 Tagen: ${confirmationUrl}`;
 
   res.status(200).json({
     sent: true,
     token,
+    userId: caller.uid,
+    childName,
+    childUsername,
+    parentEmail,
+    createdAt: now,
     expiresAt,
     confirmationUrl,
-    emailId: emailRes.id,
+    email: {
+      to: parentEmail,
+      replyTo: 'no-reply@staryak.chat',
+      subject,
+      html,
+      text,
+    },
   });
 }
 

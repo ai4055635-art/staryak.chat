@@ -1723,14 +1723,8 @@ export const LegalModal: React.FC<LegalModalProps> = ({
                   Web-Anwendung, Serverless-API-Endpunkte sowie Edge-Auslieferung.
                 </li>
                 <li>
-                  <strong className="text-white">Firebase (Google):</strong> Kontoführung,
-                  E-Mail-Bestätigung, Passwort-Reset sowie Datenspeicherung in der Region London
-                  (Vereinigtes Königreich).
-                </li>
-                <li>
-                  <strong className="text-white">Resend:</strong> Automatisierter Versand des
-                  6-stelligen Eltern-Bestätigungscodes (OTP) sowie von Status-Bestätigungen im
-                  Rahmen des Jugendschutzes.
+                  <strong className="text-white">Firebase (Google) &amp; Trigger Email:</strong> Kontoführung,
+                  E-Mail-Bestätigung, Passwort-Reset, Eltern-Bestätigungslinks sowie Datenspeicherung in Firebase.
                 </li>
                 <li>
                   <strong className="text-white">Cloudflare:</strong> DNS-Verwaltung, Content
@@ -1788,11 +1782,9 @@ export const LegalModal: React.FC<LegalModalProps> = ({
                 Nutzende ab 16 Jahren können StarYak Chat einschließlich des optionalen Gaming-Modus
                 (Server, Rollen und Sprachräume) nach Setzen des Bestätigungshakens eigenständig
                 nutzen. Für Nutzende unter 16 Jahren ist eine Eltern-Bestätigung über eine gültige
-                Eltern-E-Mail (keine Wegwerf-Adresse), den Bestätigungshaken eines
-                Erziehungsberechtigten sowie die Eingabe des per Resend zugesendeten 6-stelligen
-                Einmal-Codes (OTP) zwingend erforderlich. Solange diese Prüfung nicht abgeschlossen
-                ist, bleibt der Chat-Zugang gesperrt. Bei falschen Altersangaben erfolgt ohne
-                Vorankündigung die Sperrung und vollständige Kontolöschung.
+                Eltern-E-Mail (keine Wegwerf-Adresse) sowie die Bestätigung eines Elternteils
+                über den per Firebase versendeten Bestätigungslink zwingend erforderlich. Solange diese Prüfung nicht abgeschlossen
+                ist, bleibt der Chat-Zugang gesperrt. Bei Ablehnung oder nach 7 Tagen sowie bei falschen Altersangaben erfolgt die vollständige Kontolöschung.
               </p>
             </section>
 
@@ -1804,9 +1796,8 @@ export const LegalModal: React.FC<LegalModalProps> = ({
                 StarYak Chat bietet Privat-Chats, Gruppen, Umfragen, Termine, die
                 Kostenaufteilung „Wer schuldet wem?“, Sprachnachrichten, einen optionalen
                 Gaming-Modus (ab 16 Jahren) sowie einen integrierten Support-Chat. Für Betrieb,
-                Jugendschutz, Versand, Support und KI-Funktionen werden Vercel, Google Firebase
-                (Region London, Vereinigtes Königreich; Angemessenheitsbeschluss Art. 45 DSGVO
-                sowie EU-US DPF / SCC), Resend, Cloudflare, Lark Mail, Freshdesk und anny AI
+                Jugendschutz, E-Mail-Versand, Support und KI-Funktionen werden Google Firebase
+                (Auth, Firestore &amp; Trigger Email), Cloudflare, Lark Mail, Freshdesk und Gemini AI
                 eingesetzt.
               </p>
             </section>

@@ -339,7 +339,7 @@ export interface PendingParentWaitingViewProps {
   profile: UserProfile;
   getIdToken?: () => Promise<string | null>;
   onParentApproved?: () => void;
-  onUpdateParentEmail?: (newEmail: string) => Promise<void>;
+  onUpdateParentEmail?: (newEmail: string, tokenInfo?: { token?: string; expiresAt?: number }) => Promise<void>;
   onDeleteAccount?: () => Promise<void>;
   onSignOut: () => Promise<void>;
   // Backwards compatibility props
@@ -374,7 +374,7 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
         setFeedback({ ok: false, text: 'Sitzung abgelaufen. Bitte melde dich erneut an.' });
         return;
       }
-      const res = await checkMyParentConsentStatus(idToken);
+      const res = await checkMyParentConsentStatus(idToken, profile.parentConsentToken);
       if (res.status === 'approved') {
         setFeedback({
           ok: true,
@@ -414,20 +414,21 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
     setEmailSaving(true);
     setFeedback(null);
     try {
-      if (onUpdateParentEmail) {
-        await onUpdateParentEmail(clean);
-      }
       const idToken = getIdToken ? await getIdToken() : null;
+      let linkRes: { token?: string; expiresAt?: number } | undefined;
       if (idToken) {
-        await sendParentalConsentLink(idToken, {
+        linkRes = await sendParentalConsentLink(idToken, {
           childUsername: profile.username || profile.name,
           childName: profile.name || profile.username,
           parentEmail: clean,
         });
       }
+      if (onUpdateParentEmail) {
+        await onUpdateParentEmail(clean, linkRes ? { token: linkRes.token, expiresAt: linkRes.expiresAt } : undefined);
+      }
       setFeedback({
         ok: true,
-        text: `Der Bestätigungslink wurde erfolgreich an ${maskEmailAddress(clean)} gesendet!`,
+        text: `Der Bestätigungslink wurde erfolgreich über Firebase an ${maskEmailAddress(clean)} gesendet!`,
       });
       setEditingEmail(false);
       setNewEmail('');
