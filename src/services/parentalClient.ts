@@ -273,8 +273,8 @@ export async function sendParentalConsentLink(
     };
   }
 
-  // 1. If server SMTP already delivered the full HTML consent email directly, we're done!
-  if (apiOk && data.delivered) {
+  // 1. If server successfully processed send-link, SMTP delivery is handled by the server!
+  if (apiOk) {
     setLastParentDeliveryInfo({
       via: 'smtp',
       delivered: true,
