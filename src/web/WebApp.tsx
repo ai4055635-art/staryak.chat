@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Gamepad2,
   MessageCircle,
   UserRound,
   type LucideIcon,
@@ -12,22 +13,20 @@ import { Avatar } from '../components/Avatar';
 import { ChatList } from '../components/ChatList';
 import { ChatThread } from '../components/ChatThread';
 import { CreateChatDialog } from '../components/CreateChatDialog';
+import { GamingHubPanel } from '../components/GamingHubPanel';
 import { Logo } from '../components/Logo';
+import { OnboardingModeScreen } from '../components/OnboardingModeScreen';
 import { ProfilePanel } from '../components/ProfilePanel';
 import {
   ConnectionBadge,
   ConnectionBanner,
+  LoadingState,
 } from '../components/StateViews';
 
-type WebTab = 'chats' | 'profile';
-
-const NAV_ITEMS: Array<{ id: WebTab; label: string; icon: LucideIcon }> = [
-  { id: 'chats', label: 'Chats', icon: MessageCircle },
-  { id: 'profile', label: 'Profil', icon: UserRound },
-];
+type WebTab = 'chats' | 'gaming' | 'profile';
 
 export const WebApp: React.FC = () => {
-  const { user, profile } = useAuth();
+  const { user, profile, profileLoading } = useAuth();
   const online = useNetworkStatus();
   const {
     chats,
@@ -43,6 +42,24 @@ export const WebApp: React.FC = () => {
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
 
+  const mode = profile?.account_mode ?? null;
+
+  const navItems = useMemo<Array<{ id: WebTab; label: string; icon: LucideIcon }>>(() => {
+    const items: Array<{ id: WebTab; label: string; icon: LucideIcon }> = [];
+    if (mode !== 'gaming_hub') items.push({ id: 'chats', label: 'Chats', icon: MessageCircle });
+    if (mode !== 'personal') items.push({ id: 'gaming', label: 'Gaming Hub', icon: Gamepad2 });
+    items.push({ id: 'profile', label: 'Profil', icon: UserRound });
+    return items;
+  }, [mode]);
+
+  useEffect(() => {
+    if (!mode) return;
+    setActiveTab((prev) => {
+      if (navItems.some((item) => item.id === prev)) return prev;
+      return mode === 'gaming_hub' ? 'gaming' : 'chats';
+    });
+  }, [mode, navItems]);
+
   useEffect(() => {
     if (!selectedChatId) return;
     if (loading) return;
@@ -52,6 +69,18 @@ export const WebApp: React.FC = () => {
   }, [chats, loading, selectedChatId]);
 
   if (!user) return null;
+
+  if (profileLoading && !profile) {
+    return (
+      <div className="sse-shell-bg grid min-h-[100dvh] place-items-center">
+        <LoadingState label="Profil wird geladen…" />
+      </div>
+    );
+  }
+
+  if (profile && !mode) {
+    return <OnboardingModeScreen />;
+  }
 
   const selectedChat = selectedChatId
     ? chats.find((chat) => chat.id === selectedChatId) ?? null
@@ -64,13 +93,14 @@ export const WebApp: React.FC = () => {
 
   const avatarName = profile?.display_name || user.email || 'StarYak Nutzer';
   const showBanner = !online || connection === 'reconnecting';
+  const startTab: WebTab = mode === 'gaming_hub' ? 'gaming' : 'chats';
 
   return (
     <div className="sse-shell-bg flex h-[100dvh] flex-col overflow-hidden lg:flex-row">
       <aside className="hidden w-64 shrink-0 flex-col border-r border-line bg-panel/70 px-4 py-5 backdrop-blur lg:flex">
         <Logo />
         <nav className="mt-7 flex flex-col gap-1.5" aria-label="Hauptnavigation">
-          {NAV_ITEMS.map((item) => {
+          {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
@@ -137,11 +167,11 @@ export const WebApp: React.FC = () => {
           <button
             type="button"
             onClick={() => {
-              setActiveTab('chats');
+              setActiveTab(startTab);
               setSelectedChatId(null);
             }}
             className="sy-tap"
-            aria-label="Zu den Chats"
+            aria-label="Zur Startansicht"
           >
             <Logo compact />
           </button>
@@ -213,6 +243,8 @@ export const WebApp: React.FC = () => {
                 )}
               </div>
             </div>
+          ) : activeTab === 'gaming' ? (
+            <GamingHubPanel variant="web" />
           ) : (
             <div className="sse-scroll h-full overflow-y-auto pr-1">
               <ProfilePanel variant="web" />
@@ -225,8 +257,11 @@ export const WebApp: React.FC = () => {
           style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
           aria-label="Hauptnavigation"
         >
-          <div className="grid grid-cols-2 gap-1.5">
-            {NAV_ITEMS.map((item) => {
+          <div
+            className="grid gap-1.5"
+            style={{ gridTemplateColumns: `repeat(${navItems.length}, minmax(0, 1fr))` }}
+          >
+            {navItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
               return (

@@ -12,7 +12,9 @@ import { OPERATOR_URL, SITE_URL, supabase } from '../lib/supabase';
 import { mapDataError } from '../lib/errors';
 import { formatDate } from '../lib/format';
 import { encryptSessionTokens, parseQrLoginContent } from '../lib/qrCrypto';
+import { accountModeLabel, type AccountMode } from '../lib/modes';
 import { Avatar } from './Avatar';
+import { ModeSelector } from './ModeSelector';
 import { QrLoginPanel } from './QrLoginPanel';
 import { QrScanner, type QrScanResult } from './QrScanner';
 import { Alert, ErrorState } from './StateViews';
@@ -29,6 +31,7 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant }) => {
     profileError,
     updateProfile,
     updateUsername,
+    setAccountMode,
     refreshProfile,
     signOut,
   } = useAuth();
@@ -44,6 +47,9 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant }) => {
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const [showQr, setShowQr] = useState(false);
   const [showScanner, setShowScanner] = useState(false);
+  const [modeSaving, setModeSaving] = useState(false);
+  const [modeError, setModeError] = useState<string | null>(null);
+  const [modeOk, setModeOk] = useState(false);
 
   useEffect(() => {
     if (!profile) return;
@@ -95,6 +101,23 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant }) => {
     } catch (err) {
       setSignOutError(err instanceof Error ? err.message : 'Abmelden fehlgeschlagen.');
       setSigningOut(false);
+    }
+  };
+
+  const handleModeChange = async (mode: AccountMode) => {
+    if (mode === profile?.account_mode || modeSaving) return;
+    setModeSaving(true);
+    setModeError(null);
+    setModeOk(false);
+    try {
+      await setAccountMode(mode);
+      setModeOk(true);
+    } catch (err) {
+      setModeError(
+        err instanceof Error ? err.message : 'Bereich konnte nicht gespeichert werden.'
+      );
+    } finally {
+      setModeSaving(false);
     }
   };
 
@@ -298,6 +321,24 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant }) => {
             </button>
           </div>
         </form>
+      </section>
+
+      <section className="sse-card flex flex-col gap-3 p-5">
+        <div>
+          <h3 className="text-base font-extrabold text-snow">Tarif / Bereich ändern</h3>
+          <p className="mt-1 text-sm leading-relaxed text-mist">
+            Aktuell: {accountModeLabel(profile?.account_mode ?? null)}. Alle drei Tarife sind
+            kostenlos. Die Navigation und Startansicht passen sich sofort an. Deine Chats bleiben
+            erhalten.
+          </p>
+        </div>
+        {modeError ? <Alert tone="error">{modeError}</Alert> : null}
+        {modeOk ? <Alert tone="success">Bereich gespeichert.</Alert> : null}
+        <ModeSelector
+          value={profile?.account_mode ?? null}
+          onSelect={(mode) => void handleModeChange(mode)}
+          disabled={modeSaving}
+        />
       </section>
 
       <section className="sse-card flex flex-col gap-3 p-5">

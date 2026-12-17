@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { MessageCircle, UserRound, type LucideIcon } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Gamepad2, MessageCircle, UserRound, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../state/AuthContext';
 import { useChats } from '../hooks/useChats';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
@@ -7,6 +7,8 @@ import { Avatar } from '../components/Avatar';
 import { ChatList } from '../components/ChatList';
 import { ChatThread } from '../components/ChatThread';
 import { CreateChatDialog } from '../components/CreateChatDialog';
+import { GamingHubPanel } from '../components/GamingHubPanel';
+import { OnboardingModeScreen } from '../components/OnboardingModeScreen';
 import { ProfilePanel } from '../components/ProfilePanel';
 import {
   ConfigMissingState,
@@ -16,19 +18,14 @@ import {
 } from '../components/StateViews';
 import { MobileLoginScreen } from './MobileLoginScreen';
 
-type MobileTab = 'chats' | 'profile';
-
-const MOBILE_TABS: Array<{ id: MobileTab; label: string; icon: LucideIcon }> = [
-  { id: 'chats', label: 'Chats', icon: MessageCircle },
-  { id: 'profile', label: 'Profil', icon: UserRound },
-];
+type MobileTab = 'chats' | 'gaming' | 'profile';
 
 interface MobileHistoryState {
   staryakMobileChat?: string;
 }
 
 export const MobileAndroidApp: React.FC = () => {
-  const { status, user, profile } = useAuth();
+  const { status, user, profile, profileLoading } = useAuth();
   const online = useNetworkStatus();
   const authenticated = status === 'authenticated' && Boolean(user);
 
@@ -45,6 +42,24 @@ export const MobileAndroidApp: React.FC = () => {
   const [activeTab, setActiveTab] = useState<MobileTab>('chats');
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+
+  const mode = profile?.account_mode ?? null;
+
+  const navItems = useMemo<Array<{ id: MobileTab; label: string; icon: LucideIcon }>>(() => {
+    const items: Array<{ id: MobileTab; label: string; icon: LucideIcon }> = [];
+    if (mode !== 'gaming_hub') items.push({ id: 'chats', label: 'Chats', icon: MessageCircle });
+    if (mode !== 'personal') items.push({ id: 'gaming', label: 'Gaming Hub', icon: Gamepad2 });
+    items.push({ id: 'profile', label: 'Profil', icon: UserRound });
+    return items;
+  }, [mode]);
+
+  useEffect(() => {
+    if (!mode) return;
+    setActiveTab((prev) => {
+      if (navItems.some((item) => item.id === prev)) return prev;
+      return mode === 'gaming_hub' ? 'gaming' : 'chats';
+    });
+  }, [mode, navItems]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -65,7 +80,7 @@ export const MobileAndroidApp: React.FC = () => {
   }, [authenticated]);
 
   if (status === 'unconfigured') return <ConfigMissingState />;
-  if (status === 'loading') {
+  if (status === 'loading' || (authenticated && profileLoading && !profile)) {
     return (
       <div className="sy-mobile-root sse-shell-bg">
         <LoadingState label="Sitzung wird geprüft…" className="m-auto" />
@@ -73,6 +88,14 @@ export const MobileAndroidApp: React.FC = () => {
     );
   }
   if (!authenticated || !user) return <MobileLoginScreen />;
+
+  if (profile && !mode) {
+    return (
+      <div className="sy-mobile-root">
+        <OnboardingModeScreen />
+      </div>
+    );
+  }
 
   const selectedChat = selectedChatId
     ? chats.find((chat) => chat.id === selectedChatId) ?? null
@@ -115,6 +138,7 @@ export const MobileAndroidApp: React.FC = () => {
   }
 
   const avatarName = profile?.display_name || user.email || 'StarYak Nutzer';
+  const startTab: MobileTab = mode === 'gaming_hub' ? 'gaming' : 'chats';
 
   return (
     <div className="sy-mobile-root">
@@ -125,9 +149,9 @@ export const MobileAndroidApp: React.FC = () => {
         <div className="flex items-center justify-between gap-3">
           <button
             type="button"
-            onClick={() => setActiveTab('chats')}
+            onClick={() => setActiveTab(startTab)}
             className="sy-tap flex items-center gap-2.5"
-            aria-label="Zu den Chats"
+            aria-label="Zur Startansicht"
           >
             <img
               src="/staryak-logo.png"
@@ -176,6 +200,10 @@ export const MobileAndroidApp: React.FC = () => {
               />
             </div>
           </div>
+        ) : activeTab === 'gaming' ? (
+          <div className="h-full px-4 py-4">
+            <GamingHubPanel variant="mobile" />
+          </div>
         ) : (
           <div className="sse-scroll h-full overflow-y-auto px-4 py-4">
             <ProfilePanel variant="mobile" />
@@ -188,8 +216,11 @@ export const MobileAndroidApp: React.FC = () => {
         style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
         aria-label="Hauptnavigation"
       >
-        <div className="grid grid-cols-2 gap-1.5">
-          {MOBILE_TABS.map((item) => {
+        <div
+          className="grid gap-1.5"
+          style={{ gridTemplateColumns: `repeat(${navItems.length}, minmax(0, 1fr))` }}
+        >
+          {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
