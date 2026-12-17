@@ -371,6 +371,7 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
     getLastParentDeliveryInfo()
   );
   const [deliveryStatus, setDeliveryStatus] = useState<MailDeliveryStatus | null>(null);
+  const [smtpReady, setSmtpReady] = useState<boolean | null>(null);
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
 
   const inspectMailDelivery = async (mailId: string | null) => {
@@ -380,11 +381,28 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
   };
 
   useEffect(() => {
+    let active = true;
     const info = getLastParentDeliveryInfo();
     if (info) setDeliveryInfo(info);
+
+    void fetch('/api/parental/smtp-status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((status: { configured?: boolean; verified?: boolean } | null) => {
+        if (!active || !status) return;
+        const ready = Boolean(status.configured && status.verified);
+        setSmtpReady(ready);
+        if (ready && info && !info.delivered && info.via === 'firestore-outbox') {
+          setDeliveryInfo(null);
+        }
+      })
+      .catch(() => {});
+
     const mailId = info?.mailId || getLastParentMailId();
-    if (!mailId || (info && info.delivered)) return;
-    let active = true;
+    if (!mailId || (info && info.delivered)) {
+      return () => {
+        active = false;
+      };
+    }
     const timer = setTimeout(() => {
       if (!active) return;
       void getMailDeliveryStatus(mailId).then((st) => {
@@ -444,10 +462,12 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
 
   const handleResendLink = async () => {
     const targetEmail = (profile.parentEmail || '').trim().toLowerCase();
-    if (!isValidEmailAddress(targetEmail) || resending) {
-      setFeedback({ ok: false, text: 'Bitte hinterlege zuerst eine gültige Eltern-E-Mail über „E-Mail ändern“.' });
+    if (!isValidEmailAddress(targetEmail)) {
+      setEditingEmail(true);
+      setFeedback({ ok: false, text: 'Bitte gib unten die Eltern-E-Mail-Adresse ein und tippe auf „Neuen Link senden“.' });
       return;
     }
+    if (resending) return;
     setResending(true);
     setFeedback(null);
     setDeliveryStatus(null);
@@ -668,6 +688,7 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
         )}
 
         {!deliveryInfo?.delivered &&
+          smtpReady !== true &&
           ((deliveryStatus && deliveryStatus.exists && deliveryStatus.state === 'NOT_PROCESSED') ||
             deliveryInfo?.via === 'firestore-outbox') && (
             <div className="p-3.5 rounded-xl bg-amber-500/12 border border-amber-500/35 text-xs text-amber-100 leading-relaxed space-y-1">
@@ -681,6 +702,15 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
               </p>
             </div>
           )}
+
+        {!deliveryInfo?.delivered && smtpReady === true && (
+          <div className="p-3 rounded-xl bg-[#6366F1]/12 border border-[#8B9BFF]/30 text-xs text-slate-200 flex items-center gap-2">
+            <Mail className="w-4 h-4 text-[#8B9BFF] shrink-0" />
+            <span>
+              SMTP-Versand ist bereit. Falls keine E-Mail angekommen ist, tippe unten auf &bdquo;Link erneut senden&ldquo;.
+            </span>
+          </div>
+        )}
 
         {!deliveryInfo?.delivered && deliveryStatus && deliveryStatus.exists && deliveryStatus.state === 'SUCCESS' && (
           <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200 flex items-center gap-2">

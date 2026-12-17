@@ -63,6 +63,7 @@ interface LandingOnboardingProps {
   }>;
   onCompleteRegistration: (verified?: boolean) => void;
   onPasswordReset: (identifier: string) => Promise<{ email?: string; error?: string }>;
+  onResendParentInvite?: (parentEmail: string) => Promise<{ sent: boolean; error?: string }>;
   onReturnToChat?: () => void;
 }
 
@@ -95,6 +96,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
   onPasswordRegister,
   onCompleteRegistration,
   onPasswordReset,
+  onResendParentInvite,
   onReturnToChat,
 }) => {
   const [view, setView] = useState<'landing' | 'login' | 'register'>(
@@ -124,6 +126,11 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
   const [selectedEmoji, setSelectedEmoji] = useState<string>('');
   const [error, setError] = useState('');
   const [verificationStatus, setVerificationStatus] = useState('');
+  const [parentInviteState, setParentInviteState] = useState<{
+    sent: boolean;
+    error?: string;
+    email?: string;
+  } | null>(null);
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
   const [showSupportSecurity, setShowSupportSecurity] = useState(false);
 
@@ -331,17 +338,17 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
       }
       const mailNote = res.verificationSent
         ? `Wir haben eine Bestätigungs-E-Mail an ${cleanChildEmail} gesendet.`
-        : 'Konto erstellt! Du kannst die Bestätigungs-E-Mail hier jederzeit erneut senden.';
-      const parentNote =
-        is13to15
-          ? res.parentInviteSent
-            ? ` Zusätzlich haben wir einen Bestätigungslink an deine Eltern (${cleanParentEmail}) gesendet.`
-            : ` Hinweis zur Eltern-Bestätigung: ${
-                res.parentInviteError ||
-                'Wir haben deine Eltern über die Registrierung informiert.'
-              }`
-          : '';
-      setVerificationStatus(`${mailNote}${parentNote}`);
+        : 'Konto erstellt! Du kannst deine Bestätigungs-E-Mail hier jederzeit erneut senden.';
+      setVerificationStatus(mailNote);
+      if (is13to15) {
+        setParentInviteState({
+          sent: Boolean(res.parentInviteSent),
+          error: res.parentInviteError,
+          email: cleanParentEmail,
+        });
+      } else {
+        setParentInviteState(null);
+      }
       setStep(3);
     } finally {
       setSubmitting(false);
@@ -383,6 +390,23 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
           ? err.message
           : 'E-Mail konnte gerade nicht gesendet werden. Bitte warte einen Moment.'
       );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResendParentInviteClick = async () => {
+    const targetParent = (parentEmail || profile.parentEmail || '').trim().toLowerCase();
+    if (!onResendParentInvite || !targetParent || submitting) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      const res = await onResendParentInvite(targetParent);
+      setParentInviteState({
+        sent: res.sent,
+        error: res.error,
+        email: targetParent,
+      });
     } finally {
       setSubmitting(false);
     }
@@ -962,6 +986,33 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
                   </span>
                 </div>
 
+                {(is13to15 || profile.ageGroup === '13-15' || profile.ageGroup === 'under_16') && parentInviteState && (
+                  <div
+                    className={`px-3.5 py-3 rounded-xl border text-xs flex flex-col gap-2 leading-relaxed ${
+                      parentInviteState.sent
+                        ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-200'
+                        : 'bg-rose-500/12 border-rose-500/35 text-rose-200'
+                    }`}
+                  >
+                    <div>
+                      {parentInviteState.sent
+                        ? `Eltern-Bestätigungslink an ${parentInviteState.email || profile.parentEmail} wurde per SMTP versendet.`
+                        : parentInviteState.error ||
+                          'Der Eltern-Bestätigungslink konnte gerade nicht per E-Mail zugestellt werden.'}
+                    </div>
+                    {onResendParentInvite && (
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => void handleResendParentInviteClick()}
+                        className="self-start text-xs font-semibold text-white underline underline-offset-4 hover:opacity-85 cursor-pointer disabled:opacity-50"
+                      >
+                        Eltern-Link jetzt erneut senden
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {error && <p className="text-xs text-rose-400 leading-relaxed">{error}</p>}
 
                 <button
@@ -981,7 +1032,7 @@ export const LandingOnboarding: React.FC<LandingOnboardingProps> = ({
                     onClick={handleResendFirebaseVerification}
                     className="text-xs text-[#8B9BFF] hover:underline cursor-pointer disabled:opacity-60"
                   >
-                    E-Mail erneut senden
+                    Eigene E-Mail erneut senden
                   </button>
                   <button
                     type="button"

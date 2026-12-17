@@ -1189,6 +1189,29 @@ export default function App() {
         onPasswordRegister={handlePasswordRegister}
         onCompleteRegistration={handleCompleteOnboarding}
         onPasswordReset={handlePasswordReset}
+        onResendParentInvite={async (parentEmail) => {
+          const user = auth.currentUser;
+          if (!user) {
+            return { sent: false, error: 'Bitte melde dich erneut an.' };
+          }
+          const idToken = await user.getIdToken();
+          const linkRes = await sendParentalConsentLink(idToken, {
+            childUsername: storeRef.current.profile.username || storeRef.current.profile.name,
+            childName: storeRef.current.profile.name || storeRef.current.profile.username,
+            parentEmail,
+          });
+          if (linkRes.token) {
+            await updateProfile({
+              parentEmail,
+              parentConsentToken: linkRes.token,
+              parentTokenExpiresAt: linkRes.expiresAt,
+            }).catch(() => {});
+          }
+          return {
+            sent: Boolean(linkRes.sent && linkRes.delivered !== false),
+            error: linkRes.deliveryHint || linkRes.error,
+          };
+        }}
         onReturnToChat={
           store.profile.onboarded && !awaitingEmailVerification
             ? () => setShowLandingPreview(false)

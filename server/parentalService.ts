@@ -119,12 +119,13 @@ async function fetchParentTokenFromFirestoreRest(
   }
 }
 
+const VERIFIER_APP_NAME = 'staryak-parental-verifier';
+
 function getFirebaseTokenVerifier() {
   if (!firebaseAuthOnlyApp) {
     const projectId = getFirebaseProjectId();
-    firebaseAuthOnlyApp = getApps().length
-      ? getApp()
-      : initializeApp({ projectId });
+    const existing = getApps().find((a) => a.name === VERIFIER_APP_NAME);
+    firebaseAuthOnlyApp = existing || initializeApp({ projectId }, VERIFIER_APP_NAME);
   }
   return getAuth(firebaseAuthOnlyApp);
 }
@@ -135,9 +136,16 @@ function getHeader(req: ApiRequestLike, name: string): string {
   return typeof val === 'string' ? val.trim() : '';
 }
 
+let lastSendLinkTrace: {
+  at: number;
+  stage: string;
+  status: number;
+  error?: string;
+} | null = null;
+
 async function verifyBearerFirebaseToken(
   req: ApiRequestLike
-): Promise<{ uid: string; email?: string } | null> {
+): Promise<{ uid: string; email?: string; error?: string } | null> {
   const rawAuth = getHeader(req, 'authorization');
   if (!rawAuth.startsWith('Bearer ')) return null;
   const idToken = rawAuth.slice('Bearer '.length).trim();
@@ -149,7 +157,14 @@ async function verifyBearerFirebaseToken(
       uid: decoded.uid,
       email: decoded.email,
     };
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    lastSendLinkTrace = {
+      at: Date.now(),
+      stage: 'verify_id_token_failed',
+      status: 401,
+      error: msg.slice(0, 200),
+    };
     return null;
   }
 }
@@ -355,8 +370,19 @@ export async function handleSendParentalOtp(
   const html = buildParentOtpHtml({ childUsername, otpCode: otp });
   const text = `Eltern-Bestätigung für StarYak Chat (@${childUsername}). Wenn Sie als Erziehungsberechtigter zustimmen, setzen Sie den Bestätigungshaken in der App und geben Sie diesen 6-stelligen Code ein (15 Minuten gültig): ${otp} — Bei Missbrauch oder Widerspruch: support@sseasum.eu`;
 
+  const smtpResult = await sendViaServerSmtpIfConfigured({
+    to: parentEmail,
+    replyTo: 'no-reply@staryak.chat',
+    subject,
+    html,
+    text,
+  });
+
   res.status(200).json({
     sent: true,
+    delivered: smtpResult.delivered,
+    deliveredVia: smtpResult.delivered ? 'smtp' : 'client-fallback',
+    smtpError: smtpResult.error,
     otpToken,
     expiresAt: exp,
     email: {
@@ -609,6 +635,14 @@ function buildParentConsentLinkHtml(params: {
   `;
 }
 
+let lastSmtpAttempt: {
+  at: number;
+  delivered: boolean;
+  fromAddress: string;
+  error?: string;
+  messageId?: string;
+} | null = null;
+
 async function sendViaServerSmtpIfConfigured(params: {
   to: string;
   replyTo: string;
@@ -661,16 +695,30 @@ async function sendViaServerSmtpIfConfigured(params: {
       html: params.html,
     });
 
+    lastSmtpAttempt = {
+      at: Date.now(),
+      delivered: true,
+      fromAddress,
+      messageId: info.messageId,
+    };
+
     return {
       configured: true,
       delivered: true,
       messageId: info.messageId,
     };
   } catch (err) {
+    const message = err instanceof Error ? err.message : 'SMTP-Versand fehlgeschlagen.';
+    lastSmtpAttempt = {
+      at: Date.now(),
+      delivered: false,
+      fromAddress,
+      error: message,
+    };
     return {
       configured: true,
       delivered: false,
-      error: err instanceof Error ? err.message : 'SMTP-Versand fehlgeschlagen.',
+      error: message,
     };
   }
 }
@@ -721,14 +769,45 @@ export async function handleCheckSmtpConfig(
     hasUser: Boolean(smtpUser),
     hasPass: Boolean(smtpPass),
     hasFrom: Boolean(smtpFrom),
+    fromAddress: smtpFrom || null,
+    userIsEmail: smtpUser.includes('@'),
     hasSmtpUrl: Boolean(smtpUrl),
     host: smtpHost || null,
     port: smtpPort,
+    lastSmtpAttempt,
+    lastSendLinkTrace,
   });
 }
 
-// 3. POST /api/parental/send-link
-export async function handleSendParentConsentLink(
+export async function handleTestSmtpDelivery(
+  req: ApiRequestLike,
+  res: ApiResponseLike
+): Promise<void> {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+  const smtpHost = process.env['SMTP_HOST']?.trim() || '';
+  if (!smtpHost.includes('resend.com')) {
+    res.status(400).json({
+      ok: false,
+      error: 'Sichere Test-Zustellung über delivered@resend.dev ist nur für Resend SMTP verfügbar.',
+    });
+    return;
+  }
+  const result = await sendViaServerSmtpIfConfigured({
+    to: 'delivered@resend.dev',
+    replyTo: 'no-reply@staryak.chat',
+    subject: 'StarYak Chat SMTP Test',
+    text: 'SMTP delivery check via delivered@resend.dev',
+    html: '<p>SMTP delivery check via delivered@resend.dev</p>',
+  });
+  res.status(result.delivered ? 200 : 502).json(result);
+}
+
+const mailRateByUid = new Map<string, number[]>();
+
+export async function handleSendAppEmail(
   req: ApiRequestLike,
   res: ApiResponseLike
 ): Promise<void> {
@@ -744,6 +823,90 @@ export async function handleSendParentConsentLink(
       return;
     }
 
+    const now = Date.now();
+    const recent = (mailRateByUid.get(caller.uid) || []).filter((ts) => now - ts < 15 * 60 * 1000);
+    if (recent.length >= 10) {
+      res.status(429).json({ error: 'Zu viele E-Mail-Anfragen. Bitte warte kurz.' });
+      return;
+    }
+    recent.push(now);
+    mailRateByUid.set(caller.uid, recent);
+
+    const body = (req.body || {}) as {
+      toEmail?: unknown;
+      subject?: unknown;
+      text?: unknown;
+      html?: unknown;
+      replyTo?: unknown;
+    };
+
+    const toEmail = String(body.toEmail || '').trim().toLowerCase().slice(0, 120);
+    const subject = String(body.subject || '').trim().slice(0, 200);
+    const text = String(body.text || '').slice(0, 8000);
+    const html = String(body.html || '').slice(0, 16000);
+    const replyToRaw = String(body.replyTo || caller.email || 'no-reply@staryak.chat')
+      .trim()
+      .toLowerCase()
+      .slice(0, 120);
+    const replyTo = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(replyToRaw)
+      ? replyToRaw
+      : 'no-reply@staryak.chat';
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
+      res.status(400).json({ error: 'Ungültige Empfänger-E-Mail-Adresse.' });
+      return;
+    }
+    if (!subject || (!text && !html)) {
+      res.status(400).json({ error: 'Betreff und Nachrichtentext sind erforderlich.' });
+      return;
+    }
+
+    const smtpResult = await sendViaServerSmtpIfConfigured({
+      to: toEmail,
+      replyTo,
+      subject,
+      text: text || subject,
+      html: html || `<p>${escapeHtml(text || subject)}</p>`,
+    });
+
+    res.status(200).json({
+      configured: smtpResult.configured,
+      delivered: smtpResult.delivered,
+      messageId: smtpResult.messageId,
+      error: smtpResult.error,
+    });
+  } catch (err) {
+    res.status(500).json({
+      delivered: false,
+      error: err instanceof Error ? err.message : 'E-Mail-Versand fehlgeschlagen.',
+    });
+  }
+}
+
+// 3. POST /api/parental/send-link
+export async function handleSendParentConsentLink(
+  req: ApiRequestLike,
+  res: ApiResponseLike
+): Promise<void> {
+  try {
+    if (req.method !== 'POST') {
+      res.status(405).json({ error: 'Method not allowed' });
+      return;
+    }
+
+    const caller = await verifyBearerFirebaseToken(req);
+    if (!caller) {
+      if (!lastSendLinkTrace || Date.now() - lastSendLinkTrace.at > 5000) {
+        lastSendLinkTrace = {
+          at: Date.now(),
+          stage: 'missing_or_invalid_bearer_header',
+          status: 401,
+        };
+      }
+      res.status(401).json({ error: 'Authentifizierung erforderlich.' });
+      return;
+    }
+
   const body = (req.body || {}) as {
     childUsername?: string;
     childName?: string;
@@ -755,14 +918,17 @@ export async function handleSendParentConsentLink(
   const childName = String(body.childName || childUsername).trim();
 
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(parentEmail)) {
+    lastSendLinkTrace = { at: Date.now(), stage: 'invalid_parent_email', status: 400 };
     res.status(400).json({ error: 'Ungültige Eltern-E-Mail-Adresse.' });
     return;
   }
   if (caller.email && parentEmail === caller.email.toLowerCase()) {
+    lastSendLinkTrace = { at: Date.now(), stage: 'parent_equals_child_email', status: 400 };
     res.status(400).json({ error: 'Eltern-E-Mail darf nicht mit eigener E-Mail identisch sein.' });
     return;
   }
   if (isDisposableEmail(parentEmail)) {
+    lastSendLinkTrace = { at: Date.now(), stage: 'disposable_parent_email', status: 400 };
     res.status(400).json({ error: 'Wegwerf-E-Mails sind nicht zulässig.' });
     return;
   }
@@ -799,6 +965,13 @@ export async function handleSendParentConsentLink(
     text,
   });
 
+  lastSendLinkTrace = {
+    at: Date.now(),
+    stage: smtpResult.delivered ? 'smtp_delivered' : smtpResult.configured ? 'smtp_failed' : 'smtp_not_configured',
+    status: 200,
+    error: smtpResult.error,
+  };
+
   res.status(200).json({
     sent: true,
     delivered: smtpResult.delivered,
@@ -822,9 +995,11 @@ export async function handleSendParentConsentLink(
     },
   });
   } catch (err) {
+    const message = err instanceof Error ? err.message : 'Eltern-Link konnte nicht erstellt werden.';
+    lastSendLinkTrace = { at: Date.now(), stage: 'unhandled_exception', status: 500, error: message };
     res.status(500).json({
       sent: false,
-      error: err instanceof Error ? err.message : 'Eltern-Link konnte nicht erstellt werden.',
+      error: message,
     });
   }
 }

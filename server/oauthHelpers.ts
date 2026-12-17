@@ -45,28 +45,32 @@ export const SESSION_COOKIE_NAME = 'oauth_session';
 
 export function getAppUrl(req?: Request): string {
   const protoHeader = req?.headers?.['x-forwarded-proto'];
-  const hostHeader = req?.headers?.['host'];
-  if (protoHeader && hostHeader) {
-    const rawProto = Array.isArray(protoHeader) ? protoHeader[0] : protoHeader;
-    const proto = String(rawProto).split(',')[0].trim() || 'https';
-    const rawHost = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
-    const host = String(rawHost).split(',')[0].trim();
-    if (host) return `${proto}://${host}`;
-  }
+  const fwdHostHeader = req?.headers?.['x-forwarded-host'];
+  const hostHeader = fwdHostHeader || req?.headers?.['host'];
+  const envAppUrl = process.env['APP_URL']?.trim();
+  const normalizedEnvAppUrl =
+    envAppUrl && envAppUrl !== 'MY_APP_URL'
+      ? (/^https?:\/\//i.test(envAppUrl) ? envAppUrl : `https://${envAppUrl}`).replace(/\/+$/, '')
+      : '';
+
   if (hostHeader) {
     const rawHost = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
     const host = String(rawHost).split(',')[0].trim();
-    if (host) {
-      const proto = host.includes('localhost') || host.startsWith('127.') ? 'http' : 'https';
+    const isLoopback = host.startsWith('localhost') || host.startsWith('127.');
+    if (host && (!isLoopback || !normalizedEnvAppUrl)) {
+      const rawProto = Array.isArray(protoHeader) ? protoHeader[0] : protoHeader;
+      const proto = rawProto
+        ? String(rawProto).split(',')[0].trim() || 'https'
+        : isLoopback
+        ? 'http'
+        : 'https';
       return `${proto}://${host}`;
     }
   }
-  const raw = process.env['APP_URL']?.trim() || 'http://localhost:3000';
-  if (raw === 'MY_APP_URL') {
-    return 'http://localhost:3000';
+  if (normalizedEnvAppUrl) {
+    return normalizedEnvAppUrl;
   }
-  const withScheme = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-  return withScheme.replace(/\/+$/, '');
+  return 'http://localhost:3000';
 }
 
 export function getExpectedOrigin(): string {

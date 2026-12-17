@@ -13,6 +13,8 @@ import {
   handleRespondParentToken,
   handleCheckConsentStatus,
   handleCheckSmtpConfig,
+  handleTestSmtpDelivery,
+  handleSendAppEmail,
 } from './server/parentalService.ts';
 import { registerDiscordRoutes } from './server/discordService.ts';
 
@@ -158,6 +160,22 @@ async function startServer() {
   app.get('/api/parental/smtp-status', async (req, res, next) => {
     try {
       await handleCheckSmtpConfig(req, res);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/parental/smtp-test', async (req, res, next) => {
+    try {
+      await handleTestSmtpDelivery(req, res);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/mail/send', async (req, res, next) => {
+    try {
+      await handleSendAppEmail(req, res);
     } catch (err) {
       next(err);
     }

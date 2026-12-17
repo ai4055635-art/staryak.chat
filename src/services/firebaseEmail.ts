@@ -164,6 +164,33 @@ export async function queueRawFirebaseTriggerEmail(params: {
   }
 
   try {
+    const idToken = await user.getIdToken();
+    const smtpRes = await fetch('/api/mail/send', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        toEmail,
+        subject: params.subject.slice(0, 200),
+        text: params.text.slice(0, 8000),
+        html: params.html.slice(0, 16000),
+        replyTo: params.replyTo,
+      }),
+    });
+    const smtpJson = (await smtpRes.json().catch(() => ({}))) as {
+      delivered?: boolean;
+    };
+    if (smtpRes.ok && smtpJson.delivered) {
+      await setDoc(doc(db, 'mail', mailId), payload).catch(() => {});
+      return { id: mailId };
+    }
+  } catch {
+    // Fall back to Firestore outbox below
+  }
+
+  try {
     await setDoc(doc(db, 'mail', mailId), payload);
     return { id: mailId };
   } catch (error) {
