@@ -1,6 +1,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import nodemailer from 'nodemailer';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { calculateExactAge, isDisposableEmail } from '../src/utils/ageAndEmail.ts';
@@ -608,6 +609,124 @@ function buildParentConsentLinkHtml(params: {
   `;
 }
 
+async function sendViaServerSmtpIfConfigured(params: {
+  to: string;
+  replyTo: string;
+  subject: string;
+  html: string;
+  text: string;
+}): Promise<{
+  configured: boolean;
+  delivered: boolean;
+  messageId?: string;
+  error?: string;
+}> {
+  const smtpUrl = process.env['SMTP_URL']?.trim();
+  const gmailUser = process.env['GMAIL_USER']?.trim();
+  const gmailPass = process.env['GMAIL_APP_PASSWORD']?.trim();
+  const smtpHost = process.env['SMTP_HOST']?.trim() || (gmailUser && gmailPass ? 'smtp.gmail.com' : '');
+  const smtpUser = process.env['SMTP_USER']?.trim() || gmailUser || '';
+  const smtpPass = process.env['SMTP_PASS']?.trim() || gmailPass || '';
+  const smtpPort = Number(process.env['SMTP_PORT']?.trim() || 465) || 465;
+
+  if (!smtpUrl && (!smtpHost || !smtpUser || !smtpPass)) {
+    return { configured: false, delivered: false };
+  }
+
+  const fromAddress =
+    process.env['SMTP_FROM']?.trim() ||
+    (smtpUser.includes('@')
+      ? `StarYak Chat <${smtpUser}>`
+      : 'StarYak Chat <no-reply@staryak.chat>');
+
+  try {
+    const transporter = smtpUrl
+      ? nodemailer.createTransport(smtpUrl)
+      : nodemailer.createTransport({
+          host: smtpHost,
+          port: smtpPort,
+          secure: smtpPort === 465 || smtpPort === 2465,
+          auth: { user: smtpUser, pass: smtpPass },
+          connectionTimeout: 8000,
+          greetingTimeout: 8000,
+          socketTimeout: 10000,
+        });
+
+    const info = await transporter.sendMail({
+      from: fromAddress,
+      to: params.to,
+      replyTo: params.replyTo,
+      subject: params.subject,
+      text: params.text,
+      html: params.html,
+    });
+
+    return {
+      configured: true,
+      delivered: true,
+      messageId: info.messageId,
+    };
+  } catch (err) {
+    return {
+      configured: true,
+      delivered: false,
+      error: err instanceof Error ? err.message : 'SMTP-Versand fehlgeschlagen.',
+    };
+  }
+}
+
+export async function handleCheckSmtpConfig(
+  _req: ApiRequestLike,
+  res: ApiResponseLike
+): Promise<void> {
+  const smtpUrl = process.env['SMTP_URL']?.trim();
+  const gmailUser = process.env['GMAIL_USER']?.trim();
+  const gmailPass = process.env['GMAIL_APP_PASSWORD']?.trim();
+  const smtpHost = process.env['SMTP_HOST']?.trim() || (gmailUser && gmailPass ? 'smtp.gmail.com' : '');
+  const smtpUser = process.env['SMTP_USER']?.trim() || gmailUser || '';
+  const smtpPass = process.env['SMTP_PASS']?.trim() || gmailPass || '';
+  const smtpPort = Number(process.env['SMTP_PORT']?.trim() || 465) || 465;
+  const smtpFrom = process.env['SMTP_FROM']?.trim() || '';
+
+  const configured = Boolean(smtpUrl || (smtpHost && smtpUser && smtpPass));
+  let verified = false;
+  let verifyError: string | undefined;
+
+  if (configured) {
+    try {
+      const transporter = smtpUrl
+        ? nodemailer.createTransport(smtpUrl)
+        : nodemailer.createTransport({
+            host: smtpHost,
+            port: smtpPort,
+            secure: smtpPort === 465 || smtpPort === 2465,
+            auth: { user: smtpUser, pass: smtpPass },
+            connectionTimeout: 8000,
+            greetingTimeout: 8000,
+            socketTimeout: 10000,
+          });
+      await transporter.verify();
+      verified = true;
+    } catch (err) {
+      verifyError = err instanceof Error ? err.message : 'SMTP-Verbindung fehlgeschlagen.';
+    }
+  }
+
+  res.status(200).json({
+    configured,
+    verified,
+    verifyError,
+    hasHost: Boolean(smtpHost),
+    hasPort: Boolean(process.env['SMTP_PORT']?.trim()),
+    hasUser: Boolean(smtpUser),
+    hasPass: Boolean(smtpPass),
+    hasFrom: Boolean(smtpFrom),
+    hasSmtpUrl: Boolean(smtpUrl),
+    host: smtpHost || null,
+    port: smtpPort,
+  });
+}
+
 // 3. POST /api/parental/send-link
 export async function handleSendParentConsentLink(
   req: ApiRequestLike,
@@ -672,8 +791,20 @@ export async function handleSendParentConsentLink(
   const html = buildParentConsentLinkHtml({ childName, confirmationUrl });
   const text = `Eltern-Zustimmung für StarYak Chat (${childName}): Bitte öffnen Sie den Bestätigungslink innerhalb von 7 Tagen: ${confirmationUrl}`;
 
+  const smtpResult = await sendViaServerSmtpIfConfigured({
+    to: parentEmail,
+    replyTo: 'no-reply@staryak.chat',
+    subject,
+    html,
+    text,
+  });
+
   res.status(200).json({
     sent: true,
+    delivered: smtpResult.delivered,
+    deliveredVia: smtpResult.delivered ? 'smtp' : 'client-fallback',
+    smtpConfigured: smtpResult.configured,
+    smtpError: smtpResult.error,
     token,
     userId: caller.uid,
     childName,

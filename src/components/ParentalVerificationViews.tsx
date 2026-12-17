@@ -18,9 +18,13 @@ import { UserProfile } from '../types';
 import {
   checkMyParentConsentStatus,
   fetchParentConsentTokenInfo,
+  getLastParentDeliveryInfo,
+  getLastParentMailId,
+  ParentDeliveryInfo,
   respondToParentConsentToken,
   sendParentalConsentLink,
 } from '../services/parentalClient';
+import { getMailDeliveryStatus, MailDeliveryStatus } from '../services/firebaseEmail';
 import { isValidEmailAddress, maskEmailAddress } from '../utils/ageAndEmail';
 import { LegalModal, LegalTab } from './AppModals';
 
@@ -359,10 +363,39 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
   const [editingEmail, setEditingEmail] = useState(false);
   const [newEmail, setNewEmail] = useState('');
   const [emailSaving, setEmailSaving] = useState(false);
+  const [resending, setResending] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [deliveryInfo, setDeliveryInfo] = useState<ParentDeliveryInfo | null>(() =>
+    getLastParentDeliveryInfo()
+  );
+  const [deliveryStatus, setDeliveryStatus] = useState<MailDeliveryStatus | null>(null);
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
+
+  const inspectMailDelivery = async (mailId: string | null) => {
+    if (!mailId) return;
+    const st = await getMailDeliveryStatus(mailId);
+    setDeliveryStatus(st);
+  };
+
+  useEffect(() => {
+    const info = getLastParentDeliveryInfo();
+    if (info) setDeliveryInfo(info);
+    const mailId = info?.mailId || getLastParentMailId();
+    if (!mailId || (info && info.delivered)) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      if (!active) return;
+      void getMailDeliveryStatus(mailId).then((st) => {
+        if (active) setDeliveryStatus(st);
+      });
+    }, 2200);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [profile.parentConsentToken]);
 
   const handleCheckStatus = async () => {
     if (checkingStatus) return;
@@ -374,7 +407,12 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
         setFeedback({ ok: false, text: 'Sitzung abgelaufen. Bitte melde dich erneut an.' });
         return;
       }
-      const res = await checkMyParentConsentStatus(idToken, profile.parentConsentToken);
+      const info = getLastParentDeliveryInfo();
+      if (info) setDeliveryInfo(info);
+      const [res] = await Promise.all([
+        checkMyParentConsentStatus(idToken, profile.parentConsentToken),
+        info?.delivered ? Promise.resolve() : inspectMailDelivery(info?.mailId || getLastParentMailId()),
+      ]);
       if (res.status === 'approved') {
         setFeedback({
           ok: true,
@@ -404,6 +442,66 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
     }
   };
 
+  const handleResendLink = async () => {
+    const targetEmail = (profile.parentEmail || '').trim().toLowerCase();
+    if (!isValidEmailAddress(targetEmail) || resending) {
+      setFeedback({ ok: false, text: 'Bitte hinterlege zuerst eine gültige Eltern-E-Mail über „E-Mail ändern“.' });
+      return;
+    }
+    setResending(true);
+    setFeedback(null);
+    setDeliveryStatus(null);
+    try {
+      const idToken = getIdToken ? await getIdToken() : null;
+      if (!idToken) {
+        setFeedback({ ok: false, text: 'Sitzung abgelaufen. Bitte melde dich erneut an.' });
+        return;
+      }
+      const linkRes = await sendParentalConsentLink(idToken, {
+        childUsername: profile.username || profile.name,
+        childName: profile.name || profile.username,
+        parentEmail: targetEmail,
+      });
+      if (!linkRes.sent) {
+        setFeedback({
+          ok: false,
+          text: linkRes.error || 'Bestätigungslink konnte nicht gesendet werden.',
+        });
+        return;
+      }
+      if (onUpdateParentEmail && linkRes.token) {
+        await onUpdateParentEmail(targetEmail, { token: linkRes.token, expiresAt: linkRes.expiresAt });
+      }
+      const latestInfo = getLastParentDeliveryInfo();
+      setDeliveryInfo(latestInfo);
+      if (linkRes.delivered) {
+        setFeedback({
+          ok: true,
+          text: `Bestätigungslink erneut an ${maskEmailAddress(targetEmail)} versendet!`,
+        });
+      } else {
+        setFeedback({
+          ok: false,
+          text:
+            linkRes.deliveryHint ||
+            'Link gespeichert, aber auf dem Spark-Tarif ist noch kein E-Mail-Versand (SMTP oder Firebase Auth E-Mail-Link) aktiv.',
+        });
+      }
+      if (linkRes.emailId && !linkRes.delivered) {
+        setTimeout(() => {
+          void inspectMailDelivery(linkRes.emailId || null);
+        }, 2500);
+      }
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        text: (err as Error)?.message || 'Link konnte nicht erneut gesendet werden.',
+      });
+    } finally {
+      setResending(false);
+    }
+  };
+
   const handleSaveEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = newEmail.trim().toLowerCase();
@@ -413,25 +511,50 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
     }
     setEmailSaving(true);
     setFeedback(null);
+    setDeliveryStatus(null);
     try {
       const idToken = getIdToken ? await getIdToken() : null;
-      let linkRes: { token?: string; expiresAt?: number } | undefined;
-      if (idToken) {
-        linkRes = await sendParentalConsentLink(idToken, {
-          childUsername: profile.username || profile.name,
-          childName: profile.name || profile.username,
-          parentEmail: clean,
+      if (!idToken) {
+        setFeedback({ ok: false, text: 'Sitzung abgelaufen. Bitte melde dich erneut an.' });
+        return;
+      }
+      const linkRes = await sendParentalConsentLink(idToken, {
+        childUsername: profile.username || profile.name,
+        childName: profile.name || profile.username,
+        parentEmail: clean,
+      });
+      if (!linkRes.sent) {
+        setFeedback({
+          ok: false,
+          text: linkRes.error || 'Bestätigungslink konnte nicht gesendet werden.',
         });
+        return;
       }
       if (onUpdateParentEmail) {
-        await onUpdateParentEmail(clean, linkRes ? { token: linkRes.token, expiresAt: linkRes.expiresAt } : undefined);
+        await onUpdateParentEmail(clean, { token: linkRes.token, expiresAt: linkRes.expiresAt });
       }
-      setFeedback({
-        ok: true,
-        text: `Der Bestätigungslink wurde erfolgreich über Firebase an ${maskEmailAddress(clean)} gesendet!`,
-      });
+      const latestInfo = getLastParentDeliveryInfo();
+      setDeliveryInfo(latestInfo);
+      if (linkRes.delivered) {
+        setFeedback({
+          ok: true,
+          text: `Der Bestätigungslink wurde an ${maskEmailAddress(clean)} versendet!`,
+        });
+      } else {
+        setFeedback({
+          ok: false,
+          text:
+            linkRes.deliveryHint ||
+            'Eltern-E-Mail wurde gespeichert, aber im Spark-Tarif ist noch kein aktiver E-Mail-Versand konfiguriert.',
+        });
+      }
       setEditingEmail(false);
       setNewEmail('');
+      if (linkRes.emailId && !linkRes.delivered) {
+        setTimeout(() => {
+          void inspectMailDelivery(linkRes.emailId || null);
+        }, 2500);
+      }
     } catch (err) {
       setFeedback({
         ok: false,
@@ -519,6 +642,53 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
           </p>
         )}
 
+        {/* Mail Delivery Status */}
+        {deliveryInfo?.delivered && deliveryInfo.via === 'smtp' && (
+          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200 flex items-center gap-2">
+            <Mail className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>Die Eltern-E-Mail wurde direkt per SMTP versendet (bitte ggf. auch im Spam-Ordner prüfen).</span>
+          </div>
+        )}
+
+        {deliveryInfo?.delivered && deliveryInfo.via === 'firebase-auth-link' && (
+          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200 flex items-center gap-2">
+            <Mail className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>Die Eltern-E-Mail wurde direkt über Firebase Authentication versendet (bitte auch im Spam-Ordner prüfen).</span>
+          </div>
+        )}
+
+        {!deliveryInfo?.delivered && deliveryStatus && deliveryStatus.exists && deliveryStatus.state === 'ERROR' && (
+          <div className="p-3.5 rounded-xl bg-rose-500/12 border border-rose-500/35 text-xs text-rose-200 leading-relaxed space-y-1">
+            <p className="font-semibold text-rose-300 flex items-center gap-1.5">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>E-Mail-Versand fehlgeschlagen</span>
+            </p>
+            <p>{deliveryStatus.error || 'SMTP-Zustellung fehlgeschlagen.'}</p>
+          </div>
+        )}
+
+        {!deliveryInfo?.delivered &&
+          ((deliveryStatus && deliveryStatus.exists && deliveryStatus.state === 'NOT_PROCESSED') ||
+            deliveryInfo?.via === 'firestore-outbox') && (
+            <div className="p-3.5 rounded-xl bg-amber-500/12 border border-amber-500/35 text-xs text-amber-100 leading-relaxed space-y-1">
+              <p className="font-semibold text-amber-300 flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>E-Mail konnte im Spark-Tarif noch nicht direkt zugestellt werden</span>
+              </p>
+              <p className="text-amber-100/85">
+                {deliveryInfo?.hint ||
+                  'Im kostenlosen Firebase Spark-Tarif ist Trigger Email nicht verfügbar. Aktiviere in Firebase Authentication unter Sign-in method → E-Mail/Passwort die Option „E-Mail-Link (Anmeldung ohne Passwort)“ (bis 5 Mails/Tag) ODER hinterlege kostenlose SMTP-Daten (SMTP_HOST, SMTP_USER, SMTP_PASS oder GMAIL_USER / GMAIL_APP_PASSWORD) in den App-Secrets.'}
+              </p>
+            </div>
+          )}
+
+        {!deliveryInfo?.delivered && deliveryStatus && deliveryStatus.exists && deliveryStatus.state === 'SUCCESS' && (
+          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200 flex items-center gap-2">
+            <Mail className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>Firebase hat die Eltern-E-Mail erfolgreich zugestellt (bitte ggf. auch im Spam-Ordner prüfen).</span>
+          </div>
+        )}
+
         {/* Option 1: E-Mail ändern */}
         {editingEmail ? (
           <form onSubmit={handleSaveEmail} className="p-4 rounded-2xl bg-[#0B0E17] border border-white/12 space-y-3">
@@ -554,21 +724,33 @@ export const PendingParentWaitingView: React.FC<PendingParentWaitingViewProps> =
             </div>
           </form>
         ) : (
-          <div className="flex flex-col sm:flex-row gap-2.5">
-            <button
-              type="button"
-              onClick={() => setEditingEmail(true)}
-              className="flex-1 min-h-[44px] px-4 py-2.5 rounded-full bg-[#0B0E17] border border-white/15 hover:border-[#8B9BFF] text-slate-200 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
-            >
-              <Edit2 className="w-3.5 h-3.5 text-[#8B9BFF]" />
-              <span>E-Mail ändern</span>
-            </button>
+          <div className="flex flex-col gap-2.5">
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <button
+                type="button"
+                onClick={() => setEditingEmail(true)}
+                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-full bg-[#0B0E17] border border-white/15 hover:border-[#8B9BFF] text-slate-200 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                <Edit2 className="w-3.5 h-3.5 text-[#8B9BFF]" />
+                <span>E-Mail ändern</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={resending}
+                onClick={() => void handleResendLink()}
+                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-full bg-[#0B0E17] border border-white/15 hover:border-[#8B9BFF] text-slate-200 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-50"
+              >
+                <Mail className="w-3.5 h-3.5 text-[#FBBF24]" />
+                <span>{resending ? 'Sendet…' : 'Link erneut senden'}</span>
+              </button>
+            </div>
 
             <button
               type="button"
               disabled={checkingStatus}
               onClick={() => void handleCheckStatus()}
-              className="flex-1 min-h-[44px] px-4 py-2.5 rounded-full bg-[#1A1F33] hover:bg-[#232A45] border border-white/10 text-white text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              className="w-full min-h-[44px] px-4 py-2.5 rounded-full bg-[#1A1F33] hover:bg-[#232A45] border border-white/10 text-white text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
               <RefreshCw className={`w-3.5 h-3.5 text-[#FBBF24] ${checkingStatus ? 'animate-spin' : ''}`} />
               <span>{checkingStatus ? 'Prüft…' : 'Status prüfen'}</span>

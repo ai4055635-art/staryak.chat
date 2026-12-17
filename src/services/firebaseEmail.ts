@@ -1,11 +1,21 @@
-import { sendEmailVerification, sendPasswordResetEmail } from 'firebase/auth';
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import {
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  sendSignInLinkToEmail,
+} from 'firebase/auth';
+import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   isValidUsernameFormat,
   normalizeUsername,
   resolveEmailForUsername,
 } from './firestoreSync';
+
+export interface MailDeliveryStatus {
+  exists: boolean;
+  state: 'SUCCESS' | 'ERROR' | 'PROCESSING' | 'PENDING' | 'RETRY' | 'NOT_PROCESSED';
+  error?: string;
+}
 
 function escapeHtml(input: string): string {
   return input
@@ -42,6 +52,31 @@ export async function sendFirebaseVerificationEmail(): Promise<void> {
   }
   auth.languageCode = 'de';
   await sendEmailVerification(user);
+}
+
+export async function sendFirebaseAuthParentLink(params: {
+  toEmail: string;
+  confirmationUrl: string;
+}): Promise<{ sent: boolean; code?: string; error?: string }> {
+  const toEmail = params.toEmail.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
+    return { sent: false, error: 'Ungültige Eltern-E-Mail-Adresse.' };
+  }
+  try {
+    auth.languageCode = 'de';
+    await sendSignInLinkToEmail(auth, toEmail, {
+      url: params.confirmationUrl,
+      handleCodeInApp: true,
+    });
+    return { sent: true };
+  } catch (err) {
+    const code = String((err as { code?: string })?.code || '');
+    return {
+      sent: false,
+      code,
+      error: err instanceof Error ? err.message : 'Firebase Auth Link konnte nicht gesendet werden.',
+    };
+  }
 }
 
 export async function reloadAndCheckEmailVerified(): Promise<{
@@ -133,6 +168,41 @@ export async function queueRawFirebaseTriggerEmail(params: {
     return { id: mailId };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}
+
+export async function getMailDeliveryStatus(mailId: string): Promise<MailDeliveryStatus> {
+  if (!mailId || !auth.currentUser) {
+    return { exists: false, state: 'NOT_PROCESSED' };
+  }
+  try {
+    const snap = await getDoc(doc(db, 'mail', mailId));
+    if (!snap.exists()) {
+      return { exists: false, state: 'NOT_PROCESSED' };
+    }
+    const data = snap.data() as {
+      delivery?: {
+        state?: string;
+        error?: string;
+      };
+    };
+    const rawState = String(data.delivery?.state || '').toUpperCase();
+    if (
+      rawState === 'SUCCESS' ||
+      rawState === 'ERROR' ||
+      rawState === 'PROCESSING' ||
+      rawState === 'PENDING' ||
+      rawState === 'RETRY'
+    ) {
+      return {
+        exists: true,
+        state: rawState,
+        error: data.delivery?.error ? String(data.delivery.error) : undefined,
+      };
+    }
+    return { exists: true, state: 'NOT_PROCESSED' };
+  } catch {
+    return { exists: false, state: 'NOT_PROCESSED' };
   }
 }
 

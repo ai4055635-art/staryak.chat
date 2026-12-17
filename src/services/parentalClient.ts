@@ -1,6 +1,9 @@
 import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
-import { queueRawFirebaseTriggerEmail } from './firebaseEmail';
+import {
+  queueRawFirebaseTriggerEmail,
+  sendFirebaseAuthParentLink,
+} from './firebaseEmail';
 
 export interface SendParentalOtpPayload {
   childUsername: string;
@@ -124,6 +127,52 @@ function escapeHtmlClient(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
+const LAST_PARENT_MAIL_KEY = 'staryak_last_parent_mail_id';
+const LAST_PARENT_DELIVERY_KEY = 'staryak_last_parent_delivery';
+
+export type ParentDeliveryVia = 'smtp' | 'firebase-auth-link' | 'firestore-outbox';
+
+export interface ParentDeliveryInfo {
+  via: ParentDeliveryVia;
+  delivered: boolean;
+  hint?: string;
+  mailId?: string | null;
+}
+
+export function getLastParentMailId(): string | null {
+  try {
+    return typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(LAST_PARENT_MAIL_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getLastParentDeliveryInfo(): ParentDeliveryInfo | null {
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    const raw = sessionStorage.getItem(LAST_PARENT_DELIVERY_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as ParentDeliveryInfo;
+  } catch {
+    return null;
+  }
+}
+
+function setLastParentDeliveryInfo(info: ParentDeliveryInfo): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(LAST_PARENT_DELIVERY_KEY, JSON.stringify(info));
+      if (info.mailId) {
+        sessionStorage.setItem(LAST_PARENT_MAIL_KEY, info.mailId);
+      } else {
+        sessionStorage.removeItem(LAST_PARENT_MAIL_KEY);
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export async function sendParentalConsentLink(
   idToken: string,
   payload: {
@@ -133,6 +182,9 @@ export async function sendParentalConsentLink(
   }
 ): Promise<{
   sent: boolean;
+  delivered?: boolean;
+  deliveredVia?: ParentDeliveryVia;
+  deliveryHint?: string;
   token?: string;
   expiresAt?: number;
   confirmationUrl?: string;
@@ -145,6 +197,10 @@ export async function sendParentalConsentLink(
 
   let data: {
     sent?: boolean;
+    delivered?: boolean;
+    deliveredVia?: 'smtp' | 'client-fallback';
+    smtpConfigured?: boolean;
+    smtpError?: string;
     token?: string;
     userId?: string;
     childName?: string;
@@ -177,7 +233,7 @@ export async function sendParentalConsentLink(
       };
     }
   } catch {
-    // Fall back to direct Firebase token + Trigger Email queue below
+    // Fall back to direct Firebase token + mail delivery below
   }
 
   const now = data.createdAt || Date.now();
@@ -190,7 +246,14 @@ export async function sendParentalConsentLink(
   const { auth } = await import('../firebase');
   const uid = data.userId || auth.currentUser?.uid;
 
-  if (uid) {
+  if (!uid) {
+    return {
+      sent: false,
+      error: 'Firebase-Anmeldung erforderlich, um den Eltern-Bestätigungslink zu speichern.',
+    };
+  }
+
+  try {
     await setDoc(doc(db, 'parent_tokens', token), {
       token,
       userId: uid,
@@ -199,9 +262,58 @@ export async function sendParentalConsentLink(
       createdAt: now,
       expiresAt,
       used: false,
-    }).catch(() => {});
+    });
+  } catch (tokenErr) {
+    return {
+      sent: false,
+      error:
+        tokenErr instanceof Error
+          ? tokenErr.message
+          : 'Bestätigungs-Token konnte nicht in Firebase gespeichert werden.',
+    };
   }
 
+  // 1. If server SMTP already delivered the full HTML consent email directly, we're done!
+  if (apiOk && data.delivered && data.deliveredVia === 'smtp') {
+    setLastParentDeliveryInfo({
+      via: 'smtp',
+      delivered: true,
+      mailId: null,
+    });
+    return {
+      sent: true,
+      delivered: true,
+      deliveredVia: 'smtp',
+      token,
+      expiresAt,
+      confirmationUrl,
+    };
+  }
+
+  // 2. Fallback for Firebase Spark plan (no Blaze Trigger Email extension):
+  // Try Firebase Auth's built-in passwordless Email-Link mailer (free on Spark, up to 5/day if enabled in Console).
+  const authLinkRes = await sendFirebaseAuthParentLink({
+    toEmail: cleanParentEmail,
+    confirmationUrl,
+  });
+
+  if (authLinkRes.sent) {
+    setLastParentDeliveryInfo({
+      via: 'firebase-auth-link',
+      delivered: true,
+      mailId: null,
+    });
+    return {
+      sent: true,
+      delivered: true,
+      deliveredVia: 'firebase-auth-link',
+      token,
+      expiresAt,
+      confirmationUrl,
+    };
+  }
+
+  // 3. Also write to Firestore `mail` outbox (for Blaze Trigger Email if upgraded later) and return honest diagnostic hint
   const fallbackSubject = `StarYak Chat: Zustimmung zur Registrierung für ${cleanChildName}`;
   const fallbackText = `Eltern-Zustimmung für StarYak Chat (${cleanChildName}): Bitte öffnen Sie den Bestätigungslink innerhalb von 7 Tagen: ${confirmationUrl}`;
   const fallbackHtml = `<div style="font-family:system-ui,sans-serif;background:#0B0E17;color:#F8FAFC;padding:28px;border-radius:16px;max-width:600px;margin:0 auto;">
@@ -211,21 +323,48 @@ export async function sendParentalConsentLink(
     <p style="font-size:12px;color:#94A3B8;">Dieser Link ist 7 Tage gültig und nur einmal nutzbar.</p>
   </div>`;
 
-  // Queue the parental consent email via Firebase Firestore `mail` collection (Trigger Email Extension)
-  const mailRes = await queueRawFirebaseTriggerEmail({
-    toEmail: data.email?.to || cleanParentEmail,
-    replyTo: data.email?.replyTo || 'no-reply@staryak.chat',
-    subject: data.email?.subject || fallbackSubject,
-    text: data.email?.text || fallbackText,
-    html: data.email?.html || fallbackHtml,
+  let mailId: string | undefined;
+  try {
+    const mailRes = await queueRawFirebaseTriggerEmail({
+      toEmail: data.email?.to || cleanParentEmail,
+      replyTo: data.email?.replyTo || 'no-reply@staryak.chat',
+      subject: data.email?.subject || fallbackSubject,
+      text: data.email?.text || fallbackText,
+      html: data.email?.html || fallbackHtml,
+    });
+    mailId = mailRes.id;
+  } catch {
+    // ignore if Firestore mail queue fails too
+  }
+
+  let hint =
+    'Im kostenlosen Firebase Spark-Tarif ist die Trigger-Email-Erweiterung nicht verfügbar. Bitte hinterlege in den App-Secrets kostenlose SMTP-Daten (SMTP_HOST, SMTP_USER, SMTP_PASS oder GMAIL_USER / GMAIL_APP_PASSWORD) ODER aktiviere in Firebase Authentication unter Sign-in method → E-Mail/Passwort die Option „E-Mail-Link (Anmeldung ohne Passwort)“ (bis 5 Mails/Tag).';
+  if (data.smtpConfigured && data.smtpError) {
+    hint = `SMTP-Versand fehlgeschlagen: ${data.smtpError}`;
+  } else if (authLinkRes.code === 'auth/quota-exceeded') {
+    hint =
+      'Das Spark-Tageslimit für Firebase Auth E-Mail-Links (5 Mails/Tag) wurde erreicht. Für unbegrenzten kostenlosen Versand bitte SMTP-Zugangsdaten (z. B. Gmail App-Passwort) in den Secrets hinterlegen.';
+  } else if (authLinkRes.code === 'auth/unauthorized-continue-uri') {
+    hint =
+      'Die aktuelle App-Domain ist in Firebase Authentication → Settings → Authorized domains noch nicht freigegeben (oder hinterlege kostenlose SMTP-Daten in den Secrets).';
+  }
+
+  setLastParentDeliveryInfo({
+    via: 'firestore-outbox',
+    delivered: false,
+    hint,
+    mailId: mailId || null,
   });
 
   return {
     sent: true,
+    delivered: false,
+    deliveredVia: 'firestore-outbox',
+    deliveryHint: hint,
     token,
     expiresAt,
     confirmationUrl,
-    emailId: mailRes.id,
+    emailId: mailId,
   };
 }
 

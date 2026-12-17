@@ -725,8 +725,8 @@ export default function App() {
             childName: payload.name,
             parentEmail: payload.parentEmail,
           });
-          parentInviteSent = Boolean(linkRes.sent);
-          parentInviteError = linkRes.error;
+          parentInviteSent = Boolean(linkRes.sent && linkRes.delivered !== false);
+          parentInviteError = linkRes.deliveryHint || linkRes.error;
           if (linkRes.token) {
             newProfile.parentConsentToken = linkRes.token;
             newProfile.parentTokenExpiresAt = linkRes.expiresAt;
