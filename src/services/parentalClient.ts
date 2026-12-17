@@ -274,7 +274,7 @@ export async function sendParentalConsentLink(
   }
 
   // 1. If server SMTP already delivered the full HTML consent email directly, we're done!
-  if (apiOk && data.delivered && data.deliveredVia === 'smtp') {
+  if (apiOk && data.delivered) {
     setLastParentDeliveryInfo({
       via: 'smtp',
       delivered: true,
@@ -290,30 +290,47 @@ export async function sendParentalConsentLink(
     };
   }
 
-  // 2. Fallback for Firebase Spark plan (no Blaze Trigger Email extension):
-  // Try Firebase Auth's built-in passwordless Email-Link mailer (free on Spark, up to 5/day if enabled in Console).
-  const authLinkRes = await sendFirebaseAuthParentLink({
-    toEmail: cleanParentEmail,
-    confirmationUrl,
-  });
-
-  if (authLinkRes.sent) {
-    setLastParentDeliveryInfo({
-      via: 'firebase-auth-link',
-      delivered: true,
-      mailId: null,
+  // 2. Try direct server SMTP send via /api/mail/send as secondary attempt
+  try {
+    const smtpRes = await fetch('/api/mail/send', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${await auth.currentUser?.getIdToken()}`,
+      },
+      body: JSON.stringify({
+        toEmail: cleanParentEmail,
+        subject: `StarYak Chat: Zustimmung zur Registrierung für ${cleanChildName}`,
+        text: `Eltern-Zustimmung für StarYak Chat (${cleanChildName}): Bitte öffnen Sie den Bestätigungslink innerhalb von 7 Tagen: ${confirmationUrl}`,
+        html: `<div style="font-family:system-ui,sans-serif;background:#0B0E17;color:#F8FAFC;padding:28px;border-radius:16px;max-width:600px;margin:0 auto;">
+          <h2 style="margin:0 0 12px;color:#FFFFFF;">Eltern-Bestätigung für StarYak Chat</h2>
+          <p style="line-height:1.6;color:#CBD5E1;">Ihr Kind <strong>${escapeHtmlClient(cleanChildName)}</strong> möchte sich bei StarYak Chat registrieren (13–15 Jahre).</p>
+          <p style="margin:24px 0;text-align:center;"><a href="${escapeHtmlClient(confirmationUrl)}" style="background:linear-gradient(135deg,#6366F1,#A855F7);color:#FFFFFF;text-decoration:none;padding:12px 24px;border-radius:9999px;font-weight:600;display:inline-block;">Entscheidung treffen (Zustimmen / Ablehnen)</a></p>
+          <p style="font-size:12px;color:#94A3B8;">Dieser Link ist 7 Tage gültig und nur einmal nutzbar.</p>
+        </div>`,
+      }),
     });
-    return {
-      sent: true,
-      delivered: true,
-      deliveredVia: 'firebase-auth-link',
-      token,
-      expiresAt,
-      confirmationUrl,
-    };
+    const smtpJson = (await smtpRes.json().catch(() => ({}))) as { delivered?: boolean; error?: string };
+    if (smtpRes.ok && smtpJson.delivered) {
+      setLastParentDeliveryInfo({
+        via: 'smtp',
+        delivered: true,
+        mailId: null,
+      });
+      return {
+        sent: true,
+        delivered: true,
+        deliveredVia: 'smtp',
+        token,
+        expiresAt,
+        confirmationUrl,
+      };
+    }
+  } catch {
+    // ignore
   }
 
-  // 3. Also write to Firestore `mail` outbox (for Blaze Trigger Email if upgraded later) and return honest diagnostic hint
+  // 3. Also write to Firestore `mail` outbox
   const fallbackSubject = `StarYak Chat: Zustimmung zur Registrierung für ${cleanChildName}`;
   const fallbackText = `Eltern-Zustimmung für StarYak Chat (${cleanChildName}): Bitte öffnen Sie den Bestätigungslink innerhalb von 7 Tagen: ${confirmationUrl}`;
   const fallbackHtml = `<div style="font-family:system-ui,sans-serif;background:#0B0E17;color:#F8FAFC;padding:28px;border-radius:16px;max-width:600px;margin:0 auto;">
@@ -337,17 +354,9 @@ export async function sendParentalConsentLink(
     // ignore if Firestore mail queue fails too
   }
 
-  let hint =
-    'Im kostenlosen Firebase Spark-Tarif ist die Trigger-Email-Erweiterung nicht verfügbar. Bitte hinterlege in den App-Secrets kostenlose SMTP-Daten (SMTP_HOST, SMTP_USER, SMTP_PASS oder GMAIL_USER / GMAIL_APP_PASSWORD) ODER aktiviere in Firebase Authentication unter Sign-in method → E-Mail/Passwort die Option „E-Mail-Link (Anmeldung ohne Passwort)“ (bis 5 Mails/Tag).';
-  if (data.smtpConfigured && data.smtpError) {
-    hint = `SMTP-Versand fehlgeschlagen: ${data.smtpError}`;
-  } else if (authLinkRes.code === 'auth/quota-exceeded') {
-    hint =
-      'Das Spark-Tageslimit für Firebase Auth E-Mail-Links (5 Mails/Tag) wurde erreicht. Für unbegrenzten kostenlosen Versand bitte SMTP-Zugangsdaten (z. B. Gmail App-Passwort) in den Secrets hinterlegen.';
-  } else if (authLinkRes.code === 'auth/unauthorized-continue-uri') {
-    hint =
-      'Die aktuelle App-Domain ist in Firebase Authentication → Settings → Authorized domains noch nicht freigegeben (oder hinterlege kostenlose SMTP-Daten in den Secrets).';
-  }
+  const hint = data.smtpConfigured && data.smtpError
+    ? `SMTP-Versand fehlgeschlagen: ${data.smtpError}`
+    : 'Bestätigungslink gespeichert. Bitte überprüfe deine SMTP-Zugangsdaten in den App-Secrets, falls keine E-Mail ankommt.';
 
   setLastParentDeliveryInfo({
     via: 'firestore-outbox',
