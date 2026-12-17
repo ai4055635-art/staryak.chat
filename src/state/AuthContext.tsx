@@ -7,7 +7,7 @@ import React, {
   useState,
 } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { SITE_URL, isSupabaseConfigured, supabase } from '../lib/supabase';
 import { mapAuthError, mapDataError } from '../lib/errors';
 import { ensureRealtimeConnected, onAppResume } from '../lib/appResume';
 
@@ -198,7 +198,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         password,
         options: {
           data: { display_name: cleanName },
-          emailRedirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+          emailRedirectTo: SITE_URL,
         },
       });
       if (error) throw new Error(mapAuthError(error));
@@ -220,7 +220,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       type: 'signup',
       email: cleanEmail,
       options: {
-        emailRedirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+        emailRedirectTo: SITE_URL,
       },
     });
     if (error) throw new Error(mapAuthError(error));
@@ -270,7 +270,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const requestPasswordReset = useCallback(async (email: string) => {
     if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
     const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
-      redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+      redirectTo: SITE_URL,
     });
     if (error) throw new Error(mapAuthError(error));
   }, []);

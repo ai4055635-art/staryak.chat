@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Eye,
   EyeOff,
@@ -32,6 +32,16 @@ export const WebAuthScreen: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [resetMode, setResetMode] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.location.hash) return;
+    const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    if (!params.get('error') && !params.get('error_code')) return;
+    setError(
+      'Der Link in der E-Mail ist ungültig oder abgelaufen. Bitte fordere eine neue Bestätigungs-E-Mail an.'
+    );
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  }, []);
 
   if (status === 'unconfigured') return <ConfigMissingState />;
 

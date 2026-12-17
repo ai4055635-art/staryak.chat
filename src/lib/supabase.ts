@@ -30,7 +30,10 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: true,
-        flowType: 'pkce',
+        // E-Mail-Links (Bestätigung, Passwort-Reset) müssen auch in einem anderen
+        // Browser/Gerät funktionieren als die Registrierung. Der implizite Flow
+        // liefert die Sitzung direkt im URL-Hash, ohne lokalen PKCE-Verifier.
+        flowType: 'implicit',
         storageKey: 'staryak-supabase-auth',
       },
       realtime: {
