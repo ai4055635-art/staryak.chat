@@ -38,7 +38,15 @@ export const WebApp: React.FC = () => {
     createGroup,
   } = useChats(true);
 
-  const [activeTab, setActiveTab] = useState<WebTab>('chats');
+  const [activeTab, setActiveTab] = useState<WebTab>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('code') && params.get('state')) return 'gaming';
+    } catch {
+      // Standard-Tab behalten
+    }
+    return 'chats';
+  });
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
 

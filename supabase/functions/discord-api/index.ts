@@ -1,5 +1,6 @@
 // StarYak Gaming Hub – Discord-Proxy (Supabase Edge Function)
-// Benötigt das Secret DISCORD_BOT_TOKEN. Der Token bleibt serverseitig.
+// Benötigt die Secrets DISCORD_BOT_TOKEN und DISCORD_CLIENT_SECRET.
+// Jeder Nutzer verbindet sein eigenes Discord-Konto und seinen eigenen Server.
 
 declare const Deno: {
   env: { get(name: string): string | undefined };
@@ -27,6 +28,11 @@ class DiscordError extends Error {
   }
 }
 
+const USER_AGENT = 'DiscordBot (https://www.staryak.chat, 1.0)';
+const MANAGE_GUILD = 0x20n;
+const BOT_PERMISSIONS = '84992'; // View Channels, Send Messages, Read Message History, Embed Links
+const TEXT_CHANNEL_TYPES = [0, 5];
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return json(405, { error: 'Methode nicht erlaubt.' });
@@ -41,20 +47,32 @@ Deno.serve(async (req: Request) => {
     });
   }
 
+  const clientSecret = (Deno.env.get('DISCORD_CLIENT_SECRET') || '').trim();
+
   const auth = req.headers.get('Authorization') || '';
   if (!auth.startsWith('Bearer ')) {
     return json(401, { error: 'Bitte melde dich zuerst an.' });
   }
   const supabaseUrl = Deno.env.get('SUPABASE_URL');
   const anonKey = Deno.env.get('SUPABASE_ANON_KEY');
-  if (supabaseUrl && anonKey) {
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!supabaseUrl || !anonKey || !serviceKey) {
+    return json(503, { error: 'Supabase ist auf dem Server nicht vollständig konfiguriert.' });
+  }
+  let userId = '';
+  try {
     const userRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
       headers: { Authorization: auth, apikey: anonKey },
     });
     if (!userRes.ok) {
       return json(401, { error: 'Deine Sitzung ist ungültig. Bitte melde dich neu an.' });
     }
+    const userData = (await userRes.json()) as { id?: string };
+    userId = String(userData?.id ?? '');
+  } catch {
+    return json(503, { error: 'Supabase ist gerade nicht erreichbar. Bitte versuche es erneut.' });
   }
+  if (!userId) return json(401, { error: 'Deine Sitzung ist ungültig. Bitte melde dich neu an.' });
 
   let body: Record<string, unknown>;
   try {
@@ -69,7 +87,7 @@ Deno.serve(async (req: Request) => {
       headers: {
         Authorization: `Bot ${botToken}`,
         'Content-Type': 'application/json',
-        'User-Agent': 'DiscordBot (https://www.staryak.chat, 1.0)',
+        'User-Agent': USER_AGENT,
         ...(init.headers || {}),
       },
     });
@@ -101,34 +119,291 @@ Deno.serve(async (req: Request) => {
     return data;
   };
 
-  const TEXT_CHANNEL_TYPES = [0, 5];
-  const ensureTextChannel = async (id: string) => {
-    const channel = (await discord(`/channels/${id}`)) as Record<string, unknown> | null;
-    const type = Number(channel?.type);
-    if (!TEXT_CHANNEL_TYPES.includes(type)) {
-      throw new DiscordError('Dieser Discord-Kanal unterstützt keine Nachrichten.', 400);
+  const rest = async (path: string, init: RequestInit = {}) => {
+    const res = await fetch(`${supabaseUrl}/rest/v1${path}`, {
+      ...init,
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        'Content-Type': 'application/json',
+        ...(init.headers || {}),
+      },
+    });
+    const text = await res.text();
+    let data: unknown = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+    if (!res.ok) {
+      throw new DiscordError('Die Discord-Verknüpfung konnte nicht gespeichert werden.', 502);
+    }
+    return data;
+  };
+
+  interface LinkedGuild {
+    id: string;
+    name: string;
+  }
+
+  const getLinkedGuild = async (): Promise<LinkedGuild | null> => {
+    const rows = (await rest(
+      `/discord_links?user_id=eq.${encodeURIComponent(userId)}&select=guild_id,guild_name&limit=1`
+    )) as Array<{ guild_id?: string; guild_name?: string }> | null;
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row?.guild_id) return null;
+    return { id: String(row.guild_id), name: String(row.guild_name ?? 'Discord-Server') };
+  };
+
+  const savePending = async (guilds: Array<Record<string, unknown>>) => {
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    await rest('/discord_oauth_pending?on_conflict=user_id', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify({ user_id: userId, guilds, expires_at: expiresAt }),
+    });
+  };
+
+  const getPending = async (): Promise<Array<Record<string, unknown>>> => {
+    const rows = (await rest(
+      `/discord_oauth_pending?user_id=eq.${encodeURIComponent(userId)}&select=guilds,expires_at&limit=1`
+    )) as Array<{ guilds?: unknown; expires_at?: string }> | null;
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row || !row.expires_at || new Date(row.expires_at).getTime() < Date.now()) return [];
+    return Array.isArray(row.guilds) ? (row.guilds as Array<Record<string, unknown>>) : [];
+  };
+
+  const clearPending = async () => {
+    await rest(`/discord_oauth_pending?user_id=eq.${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+    });
+  };
+
+  const saveLinkedGuild = async (guild: LinkedGuild) => {
+    await rest('/discord_links?on_conflict=user_id', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify({
+        user_id: userId,
+        guild_id: guild.id,
+        guild_name: guild.name,
+        updated_at: new Date().toISOString(),
+      }),
+    });
+  };
+
+  let cachedAppId = '';
+  const appId = async (): Promise<string> => {
+    if (cachedAppId) return cachedAppId;
+    const app = (await discord('/oauth2/applications/@me')) as Record<string, unknown> | null;
+    cachedAppId = String(app?.id ?? '');
+    if (!cachedAppId) {
+      throw new DiscordError('Die Discord-App konnte nicht geladen werden.', 502);
+    }
+    return cachedAppId;
+  };
+
+  const inviteUrl = async (guildId?: string): Promise<string> => {
+    const id = await appId();
+    let url = `https://discord.com/oauth2/authorize?client_id=${id}&scope=bot&permissions=${BOT_PERMISSIONS}`;
+    if (guildId && /^\d+$/.test(guildId)) {
+      url += `&guild_id=${guildId}&disable_guild_select=true`;
+    }
+    return url;
+  };
+
+  const validRedirect = (value: string): string => {
+    try {
+      const url = new URL(value);
+      const host = url.hostname.toLowerCase();
+      const allowed =
+        host === 'staryak.chat' ||
+        host === 'www.staryak.chat' ||
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host.endsWith('.freebuff.site');
+      if (url.protocol !== 'https:' && url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') {
+        return '';
+      }
+      if (!allowed) return '';
+      return `${url.origin}${url.pathname}`;
+    } catch {
+      return '';
     }
   };
 
+  const userDiscord = async (path: string, accessToken: string) => {
+    const res = await fetch(`https://discord.com/api/v10${path}`, {
+      headers: { Authorization: `Bearer ${accessToken}`, 'User-Agent': USER_AGENT },
+    });
+    if (res.status === 401) {
+      throw new DiscordError('Die Discord-Anmeldung ist abgelaufen. Bitte verbinde dich erneut.', 401);
+    }
+    if (!res.ok) {
+      throw new DiscordError('Discord-Kontodaten konnten nicht geladen werden.', 502);
+    }
+    const text = await res.text();
+    try {
+      return text ? (JSON.parse(text) as unknown) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const botGuildIds = async (): Promise<Set<string>> => {
+    const raw = (await discord('/users/@me/guilds')) as unknown;
+    const ids = new Set<string>();
+    if (Array.isArray(raw)) {
+      for (const item of raw as Array<Record<string, unknown>>) {
+        ids.add(String(item.id));
+      }
+    }
+    return ids;
+  };
+
+  const collectCandidates = async (userToken: string) => {
+    const rawUserGuilds = await userDiscord('/users/@me/guilds', userToken);
+    const botIds = await botGuildIds();
+    const list: Array<Record<string, unknown>> = [];
+    if (Array.isArray(rawUserGuilds)) {
+      for (const item of rawUserGuilds as Array<Record<string, unknown>>) {
+        const id = String(item.id ?? '');
+        if (!/^\d+$/.test(id)) continue;
+        const owner = Boolean(item.owner);
+        let canManage = owner;
+        if (!canManage && typeof item.permissions === 'string') {
+          try {
+            canManage = (BigInt(item.permissions) & MANAGE_GUILD) === MANAGE_GUILD;
+          } catch {
+            canManage = false;
+          }
+        }
+        if (!canManage) continue;
+        list.push({
+          id,
+          name: String(item.name ?? 'Discord-Server'),
+          icon: item.icon ? String(item.icon) : null,
+          botPresent: botIds.has(id),
+        });
+      }
+    }
+    list.sort((a, b) => Number(Boolean(b.botPresent)) - Number(Boolean(a.botPresent)));
+    return list;
+  };
+
   const channelId = typeof body.channelId === 'string' ? body.channelId : '';
-  const guildId = typeof body.guildId === 'string' ? body.guildId : '';
 
   try {
     if (body.action === 'guilds') {
-      const guilds = (await discord('/users/@me/guilds')) as unknown;
-      const list = Array.isArray(guilds)
-        ? (guilds as Array<Record<string, unknown>>).map((g) => ({
-            id: String(g.id),
-            name: String(g.name ?? 'Discord-Server'),
-            icon: g.icon ? String(g.icon) : null,
-          }))
-        : [];
-      return json(200, { guilds: list });
+      const linked = await getLinkedGuild();
+      return json(200, {
+        guilds: linked ? [{ id: linked.id, name: linked.name, icon: null }] : [],
+        botInviteUrl: await inviteUrl(),
+      });
+    }
+
+    if (body.action === 'oauth_url') {
+      const redirectUri = validRedirect(String(body.redirectUri ?? ''));
+      if (!redirectUri) return json(400, { error: 'Ungültige Rücksprung-Adresse.' });
+      const state = String(body.state ?? '');
+      if (!/^[a-zA-Z0-9_-]{8,100}$/.test(state)) {
+        return json(400, { error: 'Ungültiger Anmeldezustand.' });
+      }
+      const id = await appId();
+      const url =
+        `https://discord.com/oauth2/authorize?client_id=${id}` +
+        `&redirect_uri=${encodeURIComponent(redirectUri)}` +
+        `&response_type=code&scope=${encodeURIComponent('identify guilds')}` +
+        `&state=${encodeURIComponent(state)}`;
+      return json(200, { url });
+    }
+
+    if (body.action === 'oauth_callback') {
+      if (!clientSecret) {
+        return json(503, {
+          error:
+            'Discord-Login ist noch nicht eingerichtet. Bitte hinterlege DISCORD_CLIENT_SECRET als Supabase-Secret.',
+        });
+      }
+      const code = String(body.code ?? '');
+      const redirectUri = validRedirect(String(body.redirectUri ?? ''));
+      if (!code || !redirectUri) return json(400, { error: 'Ungültige Discord-Antwort.' });
+      const id = await appId();
+      const tokenRes = await fetch('https://discord.com/api/v10/oauth2/token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': USER_AGENT,
+        },
+        body: new URLSearchParams({
+          client_id: id,
+          client_secret: clientSecret,
+          grant_type: 'authorization_code',
+          code,
+          redirect_uri: redirectUri,
+        }),
+      });
+      if (!tokenRes.ok) {
+        return json(
+          400,
+          { error: 'Die Discord-Anmeldung konnte nicht abgeschlossen werden. Bitte versuche es erneut.' }
+        );
+      }
+      const tokenData = (await tokenRes.json()) as { access_token?: string };
+      if (!tokenData.access_token) {
+        return json(
+          400,
+          { error: 'Die Discord-Anmeldung konnte nicht abgeschlossen werden. Bitte versuche es erneut.' }
+        );
+      }
+      const candidates = await collectCandidates(tokenData.access_token);
+      const withBot = candidates.filter((c) => c.botPresent);
+      if (withBot.length === 1) {
+        const guild = { id: String(withBot[0].id), name: String(withBot[0].name) };
+        await saveLinkedGuild(guild);
+        await clearPending();
+        return json(200, {
+          linkedGuild: guild,
+          candidates,
+          botInviteUrl: await inviteUrl(),
+        });
+      }
+      await savePending(candidates);
+      return json(200, {
+        linkedGuild: null,
+        candidates,
+        botInviteUrl: await inviteUrl(),
+      });
+    }
+
+    if (body.action === 'link') {
+      const targetGuildId = String(body.guildId ?? '');
+      if (!/^\d+$/.test(targetGuildId)) return json(400, { error: 'Server-ID fehlt.' });
+      const pending = await getPending();
+      const match = pending.find((c) => String(c.id) === targetGuildId && c.botPresent);
+      if (!match) {
+        return json(
+          400,
+          { error: 'Dieser Server ist nicht verfügbar. Bitte verbinde Discord erneut.' }
+        );
+      }
+      const guild = { id: targetGuildId, name: String(match.name ?? 'Discord-Server') };
+      await saveLinkedGuild(guild);
+      await clearPending();
+      return json(200, { guild });
+    }
+
+    if (body.action === 'unlink') {
+      await rest(`/discord_links?user_id=eq.${encodeURIComponent(userId)}`, { method: 'DELETE' });
+      await clearPending();
+      return json(200, { unlinked: true });
     }
 
     if (body.action === 'channels') {
-      if (!/^\d+$/.test(guildId)) return json(400, { error: 'Server-ID fehlt.' });
-      const raw = (await discord(`/guilds/${guildId}/channels`)) as unknown;
+      const linked = await getLinkedGuild();
+      if (!linked) return json(409, { error: 'Verbinde zuerst deinen Discord-Server.' });
+      const raw = (await discord(`/guilds/${linked.id}/channels`)) as unknown;
       const list = Array.isArray(raw)
         ? (raw as Array<Record<string, unknown>>)
             .filter((c) => [0, 2, 5, 13].includes(Number(c.type)))
@@ -141,15 +416,23 @@ Deno.serve(async (req: Request) => {
               position: Number(c.position ?? 0),
             }))
         : [];
-      return json(200, { channels: list });
+      return json(200, { channels: list, guild: linked });
     }
 
     if (body.action === 'messages') {
       if (!/^\d+$/.test(channelId)) return json(400, { error: 'Kanal-ID fehlt.' });
-      await ensureTextChannel(channelId);
-      const raw = (await discord(`/channels/${channelId}/messages?limit=50`)) as unknown;
-      const list = Array.isArray(raw)
-        ? (raw as Array<Record<string, unknown>>)
+      const linked = await getLinkedGuild();
+      if (!linked) return json(409, { error: 'Verbinde zuerst deinen Discord-Server.' });
+      const channel = (await discord(`/channels/${channelId}`)) as Record<string, unknown> | null;
+      if (String(channel?.guild_id ?? '') !== linked.id) {
+        throw new DiscordError('Dieser Kanal gehört nicht zu deinem verbundenen Discord-Server.', 403);
+      }
+      if (!TEXT_CHANNEL_TYPES.includes(Number(channel?.type))) {
+        throw new DiscordError('Dieser Discord-Kanal unterstützt keine Nachrichten.', 400);
+      }
+      const raw2 = (await discord(`/channels/${channelId}/messages?limit=50`)) as unknown;
+      const list = Array.isArray(raw2)
+        ? (raw2 as Array<Record<string, unknown>>)
             .slice()
             .reverse()
             .map((m) => {
@@ -185,7 +468,15 @@ Deno.serve(async (req: Request) => {
       if (content.length > 2000) {
         return json(400, { error: 'Die Nachricht ist zu lang (max. 2000 Zeichen).' });
       }
-      await ensureTextChannel(channelId);
+      const linked = await getLinkedGuild();
+      if (!linked) return json(409, { error: 'Verbinde zuerst deinen Discord-Server.' });
+      const channel = (await discord(`/channels/${channelId}`)) as Record<string, unknown> | null;
+      if (String(channel?.guild_id ?? '') !== linked.id) {
+        throw new DiscordError('Dieser Kanal gehört nicht zu deinem verbundenen Discord-Server.', 403);
+      }
+      if (!TEXT_CHANNEL_TYPES.includes(Number(channel?.type))) {
+        throw new DiscordError('Dieser Discord-Kanal unterstützt keine Nachrichten.', 400);
+      }
       const raw = (await discord(`/channels/${channelId}/messages`, {
         method: 'POST',
         body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),

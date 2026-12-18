@@ -39,7 +39,15 @@ export const MobileAndroidApp: React.FC = () => {
     createGroup,
   } = useChats(authenticated);
 
-  const [activeTab, setActiveTab] = useState<MobileTab>('chats');
+  const [activeTab, setActiveTab] = useState<MobileTab>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('code') && params.get('state')) return 'gaming';
+    } catch {
+      // Standard-Tab behalten
+    }
+    return 'chats';
+  });
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
 
