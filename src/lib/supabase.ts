@@ -45,8 +45,17 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
 export const SITE_URL = 'https://www.staryak.chat';
 export const OPERATOR_URL = 'https://sseasum.eu';
 export const MOBILE_ROUTE = '/mobile-ansicht-android';
+export const MOBILE_ROUTE_IOS = '/mobile-ansicht-ios';
+
+export type MobilePlatform = 'android' | 'ios';
+
+export function mobilePlatformForPath(pathname: string): MobilePlatform | null {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === MOBILE_ROUTE_IOS) return 'ios';
+  if (clean === MOBILE_ROUTE) return 'android';
+  return null;
+}
 
 export function isMobileRoute(pathname: string): boolean {
-  const clean = pathname.replace(/\/+$/, '') || '/';
-  return clean === MOBILE_ROUTE;
+  return mobilePlatformForPath(pathname) !== null;
 }

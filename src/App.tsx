@@ -2,7 +2,7 @@ import React from 'react';
 import { AuthProvider, useAuth } from './state/AuthContext';
 import { CallProvider } from './state/CallContext';
 import { CallOverlay } from './components/CallOverlay';
-import { isMobileRoute } from './lib/supabase';
+import { mobilePlatformForPath } from './lib/supabase';
 import { ConfigMissingState, LoadingState } from './components/StateViews';
 import { WebAuthScreen } from './web/WebAuthScreen';
 import { WebApp } from './web/WebApp';
@@ -44,11 +44,13 @@ class AppErrorBoundary extends React.Component<
 
 const RoutedApp: React.FC = () => {
   const { status } = useAuth();
-  const mobile =
-    typeof window !== 'undefined' && isMobileRoute(window.location.pathname);
+  const mobilePlatform =
+    typeof window !== 'undefined'
+      ? mobilePlatformForPath(window.location.pathname)
+      : null;
 
-  if (mobile) {
-    return <MobileAndroidApp />;
+  if (mobilePlatform) {
+    return <MobileAndroidApp platform={mobilePlatform} />;
   }
 
   if (status === 'unconfigured') {

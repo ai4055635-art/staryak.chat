@@ -12,7 +12,7 @@ import {
   Unplug,
   Volume2,
 } from 'lucide-react';
-import { supabase } from '../lib/supabase';
+import { MOBILE_ROUTE, isMobileRoute, supabase } from '../lib/supabase';
 import { formatTime } from '../lib/format';
 import { EmptyState, ErrorState } from './StateViews';
 
@@ -83,6 +83,10 @@ function takeOAuthReturn(): { code: string; state: string } | null {
 }
 
 function currentRedirectUri(): string {
+  // Beide Mobil-Ansichten nutzen die bereits im Discord-Portal hinterlegte Rücksprung-Adresse.
+  if (isMobileRoute(window.location.pathname)) {
+    return `${window.location.origin}${MOBILE_ROUTE}`;
+  }
   return `${window.location.origin}${window.location.pathname}`;
 }
 

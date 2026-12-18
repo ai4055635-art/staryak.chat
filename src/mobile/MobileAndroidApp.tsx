@@ -25,7 +25,11 @@ interface MobileHistoryState {
   staryakMobileChat?: string;
 }
 
-export const MobileAndroidApp: React.FC = () => {
+interface MobileAndroidAppProps {
+  platform?: 'android' | 'ios';
+}
+
+export const MobileAndroidApp: React.FC<MobileAndroidAppProps> = ({ platform = 'android' }) => {
   const { status, user, profile, profileLoading } = useAuth();
   const online = useNetworkStatus();
   const authenticated = status === 'authenticated' && Boolean(user);
@@ -122,7 +126,7 @@ export const MobileAndroidApp: React.FC = () => {
       </div>
     );
   }
-  if (!authenticated || !user) return <MobileLoginScreen />;
+  if (!authenticated || !user) return <MobileLoginScreen platform={platform} />;
 
   if (profile && !mode) {
     return (

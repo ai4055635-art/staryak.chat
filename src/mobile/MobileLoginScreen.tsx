@@ -15,7 +15,11 @@ import { decryptSessionTokens, parseQrLoginContent } from '../lib/qrCrypto';
 import { QrScanner, type QrScanResult } from '../components/QrScanner';
 import { Alert, ConnectionBanner } from '../components/StateViews';
 
-export const MobileLoginScreen: React.FC = () => {
+interface MobileLoginScreenProps {
+  platform?: 'android' | 'ios';
+}
+
+export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform = 'android' }) => {
   const { signIn, signUp, resendConfirmation } = useAuth();
   const online = useNetworkStatus();
 
@@ -202,7 +206,9 @@ export const MobileLoginScreen: React.FC = () => {
               className="h-16 w-16 rounded-2xl object-cover shadow-[0_0_40px_rgba(106,90,249,0.5)] ring-1 ring-line-strong"
             />
             <h1 className="text-2xl font-extrabold tracking-tight text-snow">StarYak Chat</h1>
-            <p className="text-sm text-mist">Anmeldung für die Android-App</p>
+            <p className="text-sm text-mist">
+              Anmeldung für die {platform === 'ios' ? 'iOS-App' : 'Android-App'}
+            </p>
           </div>
 
           {!online ? <ConnectionBanner online={online} connection="offline" /> : null}
