@@ -31,6 +31,27 @@ self.addEventListener('push', (event) => {
   event.waitUntil(self.registration.showNotification(title, options));
 });
 
+/**
+ * In der mobilen Ansicht (/mobile-ansicht-ios bzw. /mobile-ansicht-android) bleiben,
+ * damit ein Push-Klick nicht in die Desktop-Ansicht springt.
+ */
+function targetForClient(clientUrl, target) {
+  try {
+    const client = new URL(clientUrl);
+    const isMobileRoute =
+      client.pathname === '/mobile-ansicht-ios' || client.pathname === '/mobile-ansicht-android';
+    if (isMobileRoute && client.origin === target.origin) {
+      const mobile = new URL(client.pathname, client.origin);
+      mobile.search = target.search;
+      mobile.hash = target.hash;
+      return mobile.href;
+    }
+  } catch (err) {
+    /* Standardziel verwenden */
+  }
+  return target.href;
+}
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data || {};
@@ -40,6 +61,7 @@ self.addEventListener('notificationclick', (event) => {
   } catch (err) {
     targetUrl = self.location.origin + '/';
   }
+  const target = new URL(targetUrl);
   event.waitUntil(
     (async () => {
       const allClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
@@ -52,7 +74,7 @@ self.addEventListener('notificationclick', (event) => {
           }
           try {
             if ('navigate' in client) {
-              await client.navigate(targetUrl);
+              await client.navigate(targetForClient(client.url, target));
               return;
             }
           } catch (err) {

@@ -46,6 +46,9 @@ export const SITE_URL = 'https://www.staryak.chat';
 export const OPERATOR_URL = 'https://sseasum.eu';
 export const MOBILE_ROUTE = '/mobile-ansicht-android';
 export const MOBILE_ROUTE_IOS = '/mobile-ansicht-ios';
+/** Signiertes iOS-Installationsprofil (Web Clip) für StarYak Chat. */
+export const IOS_INSTALL_URL =
+  'https://webclipapp.com/ota/5e9f6d2a85f19ec3399037b40613350b';
 
 export type MobilePlatform = 'android' | 'ios';
 

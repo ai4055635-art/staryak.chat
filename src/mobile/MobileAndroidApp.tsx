@@ -245,7 +245,7 @@ export const MobileAndroidApp: React.FC<MobileAndroidAppProps> = ({ platform = '
           </div>
         ) : (
           <div className="sse-scroll h-full overflow-y-auto px-4 py-4">
-            <ProfilePanel variant="mobile" />
+            <ProfilePanel variant="mobile" platform={platform} />
           </div>
         )}
       </main>

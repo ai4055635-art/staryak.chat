@@ -31,9 +31,10 @@ import { Alert, ErrorState } from './StateViews';
 
 interface ProfilePanelProps {
   variant: 'web' | 'mobile';
+  platform?: 'android' | 'ios';
 }
 
-export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant }) => {
+export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 'android' }) => {
   const {
     user,
     profile,
@@ -561,7 +562,9 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant }) => {
           www.staryak.chat
         </a>
         {variant === 'mobile' ? (
-          <p className="text-xs text-mist">Du nutzt die StarYak-Ansicht für Android.</p>
+          <p className="text-xs text-mist">
+            Du nutzt die StarYak-Ansicht für {platform === 'ios' ? 'iOS' : 'Android'}.
+          </p>
         ) : null}
       </section>
 

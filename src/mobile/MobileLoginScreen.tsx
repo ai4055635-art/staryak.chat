@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Download,
   Eye,
   EyeOff,
   Loader2,
@@ -9,7 +10,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../state/AuthContext';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
-import { OPERATOR_URL, SITE_URL, supabase } from '../lib/supabase';
+import { IOS_INSTALL_URL, OPERATOR_URL, SITE_URL, supabase } from '../lib/supabase';
 import { mapAuthError, mapDataError } from '../lib/errors';
 import { decryptSessionTokens, parseQrLoginContent } from '../lib/qrCrypto';
 import { QrScanner, type QrScanResult } from '../components/QrScanner';
@@ -22,6 +23,10 @@ interface MobileLoginScreenProps {
 export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform = 'android' }) => {
   const { signIn, signUp, resendConfirmation } = useAuth();
   const online = useNetworkStatus();
+  const isStandalone =
+    typeof window !== 'undefined' &&
+    (window.matchMedia?.('(display-mode: standalone)').matches ||
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true);
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
@@ -210,6 +215,18 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
               Anmeldung für die {platform === 'ios' ? 'iOS-App' : 'Android-App'}
             </p>
           </div>
+
+          {platform === 'ios' && !isStandalone ? (
+            <a
+              href={IOS_INSTALL_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="sse-btn-secondary sy-tap min-h-[52px] w-full text-base"
+            >
+              <Download className="h-5 w-5" />
+              StarYak Chat für iOS installieren
+            </a>
+          ) : null}
 
           {!online ? <ConnectionBanner online={online} connection="offline" /> : null}
           {qrStatus ? (
