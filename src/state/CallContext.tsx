@@ -56,51 +56,9 @@ interface CallContextValue {
 
 type ToggleStatus = 'accepted' | 'declined' | 'canceled' | 'ended' | 'missed';
 
-const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+const ICE_SERVERS: RTCIceServer[] = [
   { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
 ];
-const ICE_CACHE_MS = 60 * 60 * 1000;
-let cachedIceServers: { servers: RTCIceServer[]; fetchedAt: number } | null = null;
-
-function normalizeIceServers(raw: unknown): RTCIceServer[] {
-  if (!Array.isArray(raw)) return [];
-  const result: RTCIceServer[] = [];
-  for (const entry of raw) {
-    if (!entry || typeof entry !== 'object') continue;
-    const item = entry as Record<string, unknown>;
-    const urlsRaw = Array.isArray(item.urls) ? item.urls : [item.urls];
-    const urls = urlsRaw.filter(
-      (url): url is string => typeof url === 'string' && url.length > 0
-    );
-    if (urls.length === 0) continue;
-    const server: RTCIceServer = { urls };
-    if (typeof item.username === 'string' && item.username) server.username = item.username;
-    if (typeof item.credential === 'string' && item.credential) {
-      server.credential = item.credential;
-    }
-    result.push(server);
-  }
-  return result;
-}
-
-// Holt kurzfristige TURN-Zugangsdaten über die Edge Function. Klappt das nicht,
-// bleiben die öffentlichen STUN-Server als Basis erhalten, damit Anrufe nicht ausfallen.
-async function loadIceServers(): Promise<RTCIceServer[]> {
-  if (cachedIceServers && Date.now() - cachedIceServers.fetchedAt < ICE_CACHE_MS) {
-    return cachedIceServers.servers;
-  }
-  if (!supabase) return DEFAULT_ICE_SERVERS;
-  try {
-    const { data, error } = await supabase.functions.invoke('turn-credentials', { body: {} });
-    if (error) return DEFAULT_ICE_SERVERS;
-    const servers = normalizeIceServers((data as { iceServers?: unknown } | null)?.iceServers);
-    if (servers.length === 0) return DEFAULT_ICE_SERVERS;
-    cachedIceServers = { servers, fetchedAt: Date.now() };
-    return servers;
-  } catch {
-    return DEFAULT_ICE_SERVERS;
-  }
-}
 
 const RING_TIMEOUT_MS = 45_000;
 const FAILED_CLOSE_MS = 4_000;
@@ -320,8 +278,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const createPeer = useCallback(
-    (callId: string, peerId: string, iceServers: RTCIceServer[]) => {
-      const pc = new RTCPeerConnection({ iceServers });
+    (callId: string, peerId: string) => {
+      const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
       const local = localStreamRef.current;
       if (local) {
         local.getTracks().forEach((track) => pc.addTrack(track, local));
@@ -544,7 +502,6 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         failCall('Keine Antwort. Der Anruf wurde beendet.');
       }, RING_TIMEOUT_MS);
       try {
-        const iceServersPromise = loadIceServers();
         const stream = await requestMedia(kind);
         if (activeRef.current?.id !== row.id) {
           stream.getTracks().forEach((track) => track.stop());
@@ -552,9 +509,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
         localStreamRef.current = stream;
         setLocalStream(stream);
-        const iceServers = await iceServersPromise;
-        if (activeRef.current?.id !== row.id) return;
-        const pc = createPeer(row.id, input.peer.id, iceServers);
+        const pc = createPeer(row.id, input.peer.id);
         pcRef.current = pc;
         const offer = await pc.createOffer({
           offerToReceiveAudio: true,
@@ -582,7 +537,6 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     patchActive({ phase: 'connecting', error: null });
     try {
       if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
-      const iceServersPromise = loadIceServers();
       const stream = await requestMedia(current.kind);
       if (activeRef.current?.id !== current.id) {
         stream.getTracks().forEach((track) => track.stop());
@@ -590,9 +544,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       localStreamRef.current = stream;
       setLocalStream(stream);
-      const iceServers = await iceServersPromise;
-      if (activeRef.current?.id !== current.id) return;
-      const pc = createPeer(current.id, current.peerId, iceServers);
+      const pc = createPeer(current.id, current.peerId);
       pcRef.current = pc;
       try {
         await markCall(current.id, 'accepted');
