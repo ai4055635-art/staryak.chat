@@ -31,7 +31,9 @@ Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return json(405, { error: 'Methode nicht erlaubt.' });
 
-  const botToken = Deno.env.get('DISCORD_BOT_TOKEN');
+  const rawBotToken = (Deno.env.get('DISCORD_BOT_TOKEN') || '').trim();
+  // Discord-Tokens beginnen mit "Bot " nur, wenn sie aus manchen Anleitungen kopiert wurden.
+  const botToken = rawBotToken.replace(/^bot\s+/i, '');
   if (!botToken) {
     return json(503, {
       error:
@@ -67,6 +69,7 @@ Deno.serve(async (req: Request) => {
       headers: {
         Authorization: `Bot ${botToken}`,
         'Content-Type': 'application/json',
+        'User-Agent': 'DiscordBot (https://www.staryak.chat, 1.0)',
         ...(init.headers || {}),
       },
     });
@@ -78,12 +81,33 @@ Deno.serve(async (req: Request) => {
       data = null;
     }
     if (!res.ok) {
-      const message =
-        (data && typeof data.message === 'string' && data.message) ||
-        `Discord-Fehler ${res.status}`;
-      throw new DiscordError(message, res.status === 404 ? 404 : 502);
+      const apiMessage = data && typeof data.message === 'string' ? data.message : '';
+      let message = apiMessage || `Discord-Fehler ${res.status}`;
+      if (res.status === 401) {
+        message = 'Der Discord-Bot-Token ist ungültig oder abgelaufen. Bitte in Supabase erneuern.';
+      } else if (res.status === 403) {
+        message = 'Der Discord-Bot hat keine Berechtigung für diesen Server oder Kanal.';
+      } else if (res.status === 429) {
+        message = 'Discord begrenzt Anfragen gerade. Bitte versuche es gleich erneut.';
+      }
+      const mapped =
+        res.status === 401 || res.status === 403 || res.status === 404 || res.status === 429
+          ? res.status
+          : res.status === 400
+            ? 400
+            : 502;
+      throw new DiscordError(message, mapped);
     }
     return data;
+  };
+
+  const TEXT_CHANNEL_TYPES = [0, 5];
+  const ensureTextChannel = async (id: string) => {
+    const channel = (await discord(`/channels/${id}`)) as Record<string, unknown> | null;
+    const type = Number(channel?.type);
+    if (!TEXT_CHANNEL_TYPES.includes(type)) {
+      throw new DiscordError('Dieser Discord-Kanal unterstützt keine Nachrichten.', 400);
+    }
   };
 
   const channelId = typeof body.channelId === 'string' ? body.channelId : '';
@@ -107,7 +131,7 @@ Deno.serve(async (req: Request) => {
       const raw = (await discord(`/guilds/${guildId}/channels`)) as unknown;
       const list = Array.isArray(raw)
         ? (raw as Array<Record<string, unknown>>)
-            .filter((c) => [0, 2, 4, 5, 13].includes(Number(c.type)))
+            .filter((c) => [0, 2, 5, 13].includes(Number(c.type)))
             .sort((a, b) => Number(a.position ?? 0) - Number(b.position ?? 0))
             .map((c) => ({
               id: String(c.id),
@@ -122,21 +146,34 @@ Deno.serve(async (req: Request) => {
 
     if (body.action === 'messages') {
       if (!/^\d+$/.test(channelId)) return json(400, { error: 'Kanal-ID fehlt.' });
+      await ensureTextChannel(channelId);
       const raw = (await discord(`/channels/${channelId}/messages?limit=50`)) as unknown;
       const list = Array.isArray(raw)
         ? (raw as Array<Record<string, unknown>>)
             .slice()
             .reverse()
-            .map((m) => ({
-              id: String(m.id),
-              content: String(m.content ?? ''),
-              author:
-                (m.author && typeof (m.author as Record<string, unknown>).username === 'string'
-                  ? String((m.author as Record<string, unknown>).username)
-                  : 'Unbekannt'),
-              bot: Boolean(m.author && (m.author as Record<string, unknown>).bot),
-              created_at: String(m.timestamp ?? new Date().toISOString()),
-            }))
+            .map((m) => {
+              const authorObj = m.author as Record<string, unknown> | undefined;
+              const content = String(m.content ?? '').trim();
+              const attachments = Array.isArray(m.attachments) ? m.attachments.length : 0;
+              const embeds = Array.isArray(m.embeds) ? m.embeds.length : 0;
+              const display =
+                content ||
+                (attachments > 0 ? '[Anhang]' : embeds > 0 ? '[Vorschau]' : '');
+              return {
+                id: String(m.id),
+                content: display,
+                author:
+                  authorObj && typeof authorObj.global_name === 'string' && authorObj.global_name
+                    ? authorObj.global_name
+                    : authorObj && typeof authorObj.username === 'string'
+                      ? authorObj.username
+                      : 'Unbekannt',
+                bot: Boolean(authorObj?.bot),
+                created_at: String(m.timestamp ?? new Date().toISOString()),
+              };
+            })
+            .filter((m) => m.content.length > 0)
         : [];
       return json(200, { messages: list });
     }
@@ -148,16 +185,23 @@ Deno.serve(async (req: Request) => {
       if (content.length > 2000) {
         return json(400, { error: 'Die Nachricht ist zu lang (max. 2000 Zeichen).' });
       }
+      await ensureTextChannel(channelId);
       const raw = (await discord(`/channels/${channelId}/messages`, {
         method: 'POST',
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
       })) as Record<string, unknown> | null;
       const author = raw?.author as Record<string, unknown> | undefined;
+      const authorName =
+        author && typeof author.global_name === 'string' && author.global_name
+          ? author.global_name
+          : author && typeof author.username === 'string'
+            ? author.username
+            : 'Bot';
       return json(200, {
         message: {
           id: String(raw?.id ?? ''),
           content: String(raw?.content ?? content),
-          author: author && typeof author.username === 'string' ? author.username : 'Bot',
+          author: authorName,
           bot: Boolean(author?.bot),
           created_at: String(raw?.timestamp ?? new Date().toISOString()),
         },

@@ -70,7 +70,7 @@ export const GamingHubPanel: React.FC<GamingHubPanelProps> = ({ variant }) => {
   const [guildId, setGuildId] = useState('');
 
   const [channels, setChannels] = useState<DiscordChannel[]>([]);
-  const [channelsLoading, setChannelsLoading] = useState(false);
+  const [channelsLoading, setChannelsLoading] = useState(true);
   const [channelsError, setChannelsError] = useState<string | null>(null);
   const [channelReloadKey, setChannelReloadKey] = useState(0);
 
