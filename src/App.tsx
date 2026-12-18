@@ -1,5 +1,7 @@
 import React from 'react';
 import { AuthProvider, useAuth } from './state/AuthContext';
+import { CallProvider } from './state/CallContext';
+import { CallOverlay } from './components/CallOverlay';
 import { isMobileRoute } from './lib/supabase';
 import { ConfigMissingState, LoadingState } from './components/StateViews';
 import { WebAuthScreen } from './web/WebAuthScreen';
@@ -72,7 +74,10 @@ export default function App() {
   return (
     <AppErrorBoundary>
       <AuthProvider>
-        <RoutedApp />
+        <CallProvider>
+          <RoutedApp />
+          <CallOverlay />
+        </CallProvider>
       </AuthProvider>
     </AppErrorBoundary>
   );

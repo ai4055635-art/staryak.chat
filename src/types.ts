@@ -45,3 +45,37 @@ export interface FoundUser {
 }
 
 export type ConnectionState = 'connecting' | 'online' | 'reconnecting' | 'offline';
+
+export type CallKind = 'audio' | 'video';
+
+export type CallStatus =
+  | 'ringing'
+  | 'accepted'
+  | 'declined'
+  | 'ended'
+  | 'canceled'
+  | 'missed';
+
+export interface PrivateCallRow {
+  id: string;
+  conversation_id: string;
+  caller_id: string;
+  callee_id: string;
+  kind: CallKind;
+  status: CallStatus;
+  created_at: string;
+  answered_at: string | null;
+  ended_at: string | null;
+}
+
+export type CallSignalKind = 'offer' | 'answer' | 'ice';
+
+export interface CallSignalRow {
+  id: number;
+  call_id: string;
+  sender_id: string;
+  recipient_id: string;
+  kind: CallSignalKind;
+  payload: unknown;
+  created_at: string;
+}

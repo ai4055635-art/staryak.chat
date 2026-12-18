@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, MessageCircle, Send, Loader2 } from 'lucide-react';
-import type { ChatSummary, PublicProfile } from '../types';
+import { ChevronLeft, MessageCircle, Phone, Send, Loader2, Video } from 'lucide-react';
+import type { CallKind, ChatSummary, PublicProfile } from '../types';
 import type { Profile } from '../state/AuthContext';
+import { useCall } from '../state/CallContext';
 import { useMessages } from '../hooks/useMessages';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { formatDayLabel, formatTime } from '../lib/format';
@@ -39,6 +40,8 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [callError, setCallError] = useState<string | null>(null);
+  const { startCall, active: activeCall } = useCall();
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -53,6 +56,7 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
   useEffect(() => {
     setDraft('');
     setSendError(null);
+    setCallError(null);
     previousCountRef.current = 0;
   }, [chat.id]);
 
@@ -121,6 +125,26 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
     }
   };
 
+  const handleStartCall = async (kind: CallKind) => {
+    if (chat.kind !== 'direct' || !chat.other_user_id) return;
+    setCallError(null);
+    try {
+      await startCall({
+        conversationId: chat.id,
+        kind,
+        peer: {
+          id: chat.other_user_id,
+          name: chat.other_name?.trim() || 'Unbekannt',
+          avatar: chat.other_avatar ?? null,
+        },
+      });
+    } catch (err) {
+      setCallError(err instanceof Error ? err.message : 'Anruf konnte nicht gestartet werden.');
+    }
+  };
+
+  const canCall = chat.kind === 'direct' && Boolean(chat.other_user_id);
+
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
@@ -159,6 +183,30 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
           </h2>
           <p className="truncate text-xs text-mist">{chatSubtitle}</p>
         </div>
+        {canCall ? (
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => void handleStartCall('audio')}
+              disabled={Boolean(activeCall)}
+              className="sse-icon-btn sy-tap disabled:cursor-not-allowed disabled:opacity-40"
+              aria-label="Sprachanruf starten"
+              title={activeCall ? 'Es läuft bereits ein Anruf' : 'Sprachanruf starten'}
+            >
+              <Phone className="h-5 w-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleStartCall('video')}
+              disabled={Boolean(activeCall)}
+              className="sse-icon-btn sy-tap disabled:cursor-not-allowed disabled:opacity-40"
+              aria-label="Videoanruf starten"
+              title={activeCall ? 'Es läuft bereits ein Anruf' : 'Videoanruf starten'}
+            >
+              <Video className="h-5 w-5" />
+            </button>
+          </div>
+        ) : null}
         <ConnectionBadge online={online} connection={connection} />
       </header>
 
@@ -271,6 +319,11 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
             : { paddingBottom: '0.9rem' }
         }
       >
+        {callError ? (
+          <div className="sse-alert sse-alert--error mb-2 text-xs" role="alert">
+            {callError}
+          </div>
+        ) : null}
         {sendError ? (
           <div className="sse-alert sse-alert--error mb-2 text-xs" role="alert">
             {sendError}
