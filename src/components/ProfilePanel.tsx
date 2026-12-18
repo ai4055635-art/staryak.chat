@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Bell,
+  BellOff,
   Loader2,
   LogOut,
   QrCode,
@@ -12,6 +14,14 @@ import { OPERATOR_URL, SITE_URL, supabase } from '../lib/supabase';
 import { mapDataError } from '../lib/errors';
 import { formatDate } from '../lib/format';
 import { encryptSessionTokens, parseQrLoginContent } from '../lib/qrCrypto';
+import {
+  disablePush,
+  enablePush,
+  getPushPermission,
+  isPushEnabled,
+  isPushSupported,
+  type PushPermissionState,
+} from '../lib/push';
 import { accountModeLabel, type AccountMode } from '../lib/modes';
 import { Avatar } from './Avatar';
 import { ModeSelector } from './ModeSelector';
@@ -50,6 +60,11 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant }) => {
   const [modeSaving, setModeSaving] = useState(false);
   const [modeError, setModeError] = useState<string | null>(null);
   const [modeOk, setModeOk] = useState(false);
+  const [pushPermission, setPushPermission] = useState<PushPermissionState | 'loading'>('loading');
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushError, setPushError] = useState<string | null>(null);
+  const [pushOk, setPushOk] = useState<string | null>(null);
 
   useEffect(() => {
     if (!profile) return;
@@ -64,6 +79,71 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant }) => {
     const timer = window.setTimeout(() => setSaveOk(false), 3500);
     return () => window.clearTimeout(timer);
   }, [saveOk]);
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      if (!isPushSupported()) {
+        if (active) setPushPermission('unsupported');
+        return;
+      }
+      const permission = getPushPermission();
+      const enabled = await isPushEnabled();
+      if (!active) return;
+      setPushPermission(permission);
+      setPushEnabled(enabled);
+    };
+    void load();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleEnablePush = async () => {
+    setPushBusy(true);
+    setPushError(null);
+    setPushOk(null);
+    try {
+      const permission = await enablePush();
+      setPushPermission(permission);
+      if (permission === 'granted') {
+        setPushEnabled(true);
+        setPushOk('Push-Benachrichtigungen sind aktiv.');
+      } else if (permission === 'denied') {
+        setPushEnabled(false);
+        setPushError(
+          'Benachrichtigungen sind im Browser blockiert. Erlaube sie in den Browser-Einstellungen für diese Seite und versuche es erneut.'
+        );
+      } else {
+        setPushEnabled(false);
+        setPushOk('Die Benachrichtigungs-Erlaubnis wurde nicht erteilt.');
+      }
+    } catch (err) {
+      setPushError(
+        err instanceof Error ? err.message : 'Push-Benachrichtigungen konnten nicht aktiviert werden.'
+      );
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleDisablePush = async () => {
+    setPushBusy(true);
+    setPushError(null);
+    setPushOk(null);
+    try {
+      await disablePush();
+      setPushEnabled(false);
+      setPushPermission(getPushPermission());
+      setPushOk('Push-Benachrichtigungen sind ausgeschaltet.');
+    } catch (err) {
+      setPushError(
+        err instanceof Error ? err.message : 'Push-Benachrichtigungen konnten nicht ausgeschaltet werden.'
+      );
+    } finally {
+      setPushBusy(false);
+    }
+  };
 
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -339,6 +419,72 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant }) => {
           onSelect={(mode) => void handleModeChange(mode)}
           disabled={modeSaving}
         />
+      </section>
+
+      <section className="sse-card flex flex-col gap-3 p-5">
+        <div>
+          <h3 className="text-base font-extrabold text-snow">Benachrichtigungen</h3>
+          <p className="mt-1 text-sm leading-relaxed text-mist">
+            Push-Benachrichtigungen melden neue Nachrichten und verpasste Anrufe, auch wenn die App
+            geschlossen ist. Sie gelten nur für diesen Browser auf diesem Gerät.
+          </p>
+        </div>
+        {pushPermission === 'loading' ? (
+          <p className="text-sm text-mist">Status wird geprüft…</p>
+        ) : pushPermission === 'unsupported' ? (
+          <Alert tone="warn">
+            Dieser Browser oder diese App-Ansicht unterstützt keine Push-Benachrichtigungen. Nutze
+            dafür einen aktuellen Browser wie Chrome auf Android oder am Computer.
+          </Alert>
+        ) : (
+          <>
+            {pushPermission === 'denied' ? (
+              <Alert tone="warn">
+                Benachrichtigungen sind für diese Seite im Browser blockiert. Erlaube sie in den
+                Browser-Einstellungen und lade die Seite neu.
+              </Alert>
+            ) : null}
+            {pushError ? <Alert tone="error">{pushError}</Alert> : null}
+            {pushOk ? <Alert tone="success">{pushOk}</Alert> : null}
+            <div className="flex flex-wrap items-center gap-3">
+              <span
+                className={`sse-badge ${pushEnabled ? 'text-success' : 'text-mist'}`}
+              >
+                {pushEnabled ? <Bell className="h-3.5 w-3.5" /> : <BellOff className="h-3.5 w-3.5" />}
+                {pushEnabled ? 'Aktiv' : 'Aus'}
+              </span>
+              {pushEnabled ? (
+                <button
+                  type="button"
+                  onClick={() => void handleDisablePush()}
+                  disabled={pushBusy}
+                  className="sse-btn-secondary sy-tap min-h-[48px]"
+                >
+                  {pushBusy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <BellOff className="h-4 w-4" />
+                  )}
+                  Benachrichtigungen ausschalten
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleEnablePush()}
+                  disabled={pushBusy || pushPermission === 'denied'}
+                  className="sse-btn-primary sy-tap min-h-[48px]"
+                >
+                  {pushBusy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Bell className="h-4 w-4" />
+                  )}
+                  Benachrichtigungen aktivieren
+                </button>
+              )}
+            </div>
+          </>
+        )}
       </section>
 
       <section className="sse-card flex flex-col gap-3 p-5">

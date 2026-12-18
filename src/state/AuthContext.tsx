@@ -11,6 +11,7 @@ import { SITE_URL, isSupabaseConfigured, supabase } from '../lib/supabase';
 import { mapAuthError, mapDataError } from '../lib/errors';
 import { ensureRealtimeConnected, onAppResume } from '../lib/appResume';
 import { isAccountMode, type AccountMode } from '../lib/modes';
+import { disablePush } from '../lib/push';
 
 export interface Profile {
   id: string;
@@ -253,6 +254,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signOut = useCallback(async () => {
     if (!supabase) return;
+    try {
+      await disablePush();
+    } catch {
+      // Abmelden soll auch klappen, wenn Push nicht verfügbar ist.
+    }
     const { error } = await supabase.auth.signOut();
     if (error) throw new Error(mapAuthError(error));
     setSession(null);

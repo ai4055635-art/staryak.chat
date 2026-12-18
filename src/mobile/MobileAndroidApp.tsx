@@ -3,6 +3,7 @@ import { Gamepad2, MessageCircle, UserRound, type LucideIcon } from 'lucide-reac
 import { useAuth } from '../state/AuthContext';
 import { useChats } from '../hooks/useChats';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
+import { syncPushSubscription } from '../lib/push';
 import { Avatar } from '../components/Avatar';
 import { ChatList } from '../components/ChatList';
 import { ChatThread } from '../components/ChatThread';
@@ -86,6 +87,32 @@ export const MobileAndroidApp: React.FC = () => {
       }
     }
   }, [authenticated]);
+
+  useEffect(() => {
+    if (!authenticated || !user) return;
+    void syncPushSubscription();
+  }, [authenticated, user]);
+
+  // Push-Benachrichtigungen öffnen den Chat über /?chat=<id>.
+  useEffect(() => {
+    if (!authenticated || !user || loading || chats.length === 0) return;
+    let target: string | null = null;
+    try {
+      target = new URLSearchParams(window.location.search).get('chat');
+    } catch {
+      target = null;
+    }
+    if (!target || !chats.some((chat) => chat.id === target)) return;
+    if (selectedChatId !== target) setSelectedChatId(target);
+    setActiveTab('chats');
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('chat');
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+    } catch {
+      // Chat ist trotzdem geöffnet.
+    }
+  }, [authenticated, user, chats, loading, selectedChatId]);
 
   if (status === 'unconfigured') return <ConfigMissingState />;
   if (status === 'loading' || (authenticated && profileLoading && !profile)) {
