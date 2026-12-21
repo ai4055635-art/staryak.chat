@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Gamepad2,
   MessageCircle,
   UserRound,
   type LucideIcon,
@@ -14,7 +13,6 @@ import { Avatar } from '../components/Avatar';
 import { ChatList } from '../components/ChatList';
 import { ChatThread } from '../components/ChatThread';
 import { CreateChatDialog } from '../components/CreateChatDialog';
-import { GamingHubPanel } from '../components/GamingHubPanel';
 import { Logo } from '../components/Logo';
 import { OnboardingModeScreen } from '../components/OnboardingModeScreen';
 import { ProfilePanel } from '../components/ProfilePanel';
@@ -24,7 +22,7 @@ import {
   LoadingState,
 } from '../components/StateViews';
 
-type WebTab = 'chats' | 'gaming' | 'profile';
+type WebTab = 'chats' | 'profile';
 
 export const WebApp: React.FC = () => {
   const { user, profile, profileLoading } = useAuth();
@@ -39,34 +37,23 @@ export const WebApp: React.FC = () => {
     createGroup,
   } = useChats(true);
 
-  const [activeTab, setActiveTab] = useState<WebTab>(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('code') && params.get('state')) return 'gaming';
-    } catch {
-      // Standard-Tab behalten
-    }
-    return 'chats';
-  });
+  const [activeTab, setActiveTab] = useState<WebTab>('chats');
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
 
   const mode = profile?.account_mode ?? null;
 
-  const navItems = useMemo<Array<{ id: WebTab; label: string; icon: LucideIcon }>>(() => {
-    const items: Array<{ id: WebTab; label: string; icon: LucideIcon }> = [];
-    if (mode !== 'gaming_hub') items.push({ id: 'chats', label: 'Chats', icon: MessageCircle });
-    if (mode !== 'personal') items.push({ id: 'gaming', label: 'Gaming Hub', icon: Gamepad2 });
-    items.push({ id: 'profile', label: 'Profil', icon: UserRound });
-    return items;
-  }, [mode]);
+  const navItems = useMemo<Array<{ id: WebTab; label: string; icon: LucideIcon }>>(
+    () => [
+      { id: 'chats', label: 'Chats', icon: MessageCircle },
+      { id: 'profile', label: 'Profil', icon: UserRound },
+    ],
+    []
+  );
 
   useEffect(() => {
     if (!mode) return;
-    setActiveTab((prev) => {
-      if (navItems.some((item) => item.id === prev)) return prev;
-      return mode === 'gaming_hub' ? 'gaming' : 'chats';
-    });
+    setActiveTab((prev) => (navItems.some((item) => item.id === prev) ? prev : 'chats'));
   }, [mode, navItems]);
 
   useEffect(() => {
@@ -128,7 +115,7 @@ export const WebApp: React.FC = () => {
 
   const avatarName = profile?.display_name || user.email || 'StarYak Nutzer';
   const showBanner = !online || connection === 'reconnecting';
-  const startTab: WebTab = mode === 'gaming_hub' ? 'gaming' : 'chats';
+  const startTab: WebTab = 'chats';
 
   return (
     <div className="sse-shell-bg flex h-[100dvh] flex-col overflow-hidden lg:flex-row">
@@ -278,8 +265,6 @@ export const WebApp: React.FC = () => {
                 )}
               </div>
             </div>
-          ) : activeTab === 'gaming' ? (
-            <GamingHubPanel variant="web" />
           ) : (
             <div className="sse-scroll h-full overflow-y-auto pr-1">
               <ProfilePanel variant="web" />

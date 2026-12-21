@@ -45,7 +45,7 @@ export const OnboardingModeScreen: React.FC = () => {
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-mist">
             {profile?.display_name ? `Hallo ${profile.display_name}. ` : ''}
-            Alle drei Tarife sind kostenlos. Du kannst den Bereich jederzeit in den Einstellungen
+            Alle Tarife sind kostenlos. Du kannst den Bereich jederzeit in den Einstellungen
             wechseln. Deine Chats bleiben erhalten.
           </p>
         </div>

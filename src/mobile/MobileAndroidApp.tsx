@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Gamepad2, MessageCircle, UserRound, type LucideIcon } from 'lucide-react';
+import { MessageCircle, UserRound, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../state/AuthContext';
 import { useChats } from '../hooks/useChats';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
@@ -8,7 +8,6 @@ import { Avatar } from '../components/Avatar';
 import { ChatList } from '../components/ChatList';
 import { ChatThread } from '../components/ChatThread';
 import { CreateChatDialog } from '../components/CreateChatDialog';
-import { GamingHubPanel } from '../components/GamingHubPanel';
 import { OnboardingModeScreen } from '../components/OnboardingModeScreen';
 import { ProfilePanel } from '../components/ProfilePanel';
 import {
@@ -19,7 +18,7 @@ import {
 } from '../components/StateViews';
 import { MobileLoginScreen } from './MobileLoginScreen';
 
-type MobileTab = 'chats' | 'gaming' | 'profile';
+type MobileTab = 'chats' | 'profile';
 
 interface MobileHistoryState {
   staryakMobileChat?: string;
@@ -44,34 +43,23 @@ export const MobileAndroidApp: React.FC<MobileAndroidAppProps> = ({ platform = '
     createGroup,
   } = useChats(authenticated);
 
-  const [activeTab, setActiveTab] = useState<MobileTab>(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('code') && params.get('state')) return 'gaming';
-    } catch {
-      // Standard-Tab behalten
-    }
-    return 'chats';
-  });
+  const [activeTab, setActiveTab] = useState<MobileTab>('chats');
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
 
   const mode = profile?.account_mode ?? null;
 
-  const navItems = useMemo<Array<{ id: MobileTab; label: string; icon: LucideIcon }>>(() => {
-    const items: Array<{ id: MobileTab; label: string; icon: LucideIcon }> = [];
-    if (mode !== 'gaming_hub') items.push({ id: 'chats', label: 'Chats', icon: MessageCircle });
-    if (mode !== 'personal') items.push({ id: 'gaming', label: 'Gaming Hub', icon: Gamepad2 });
-    items.push({ id: 'profile', label: 'Profil', icon: UserRound });
-    return items;
-  }, [mode]);
+  const navItems = useMemo<Array<{ id: MobileTab; label: string; icon: LucideIcon }>>(
+    () => [
+      { id: 'chats', label: 'Chats', icon: MessageCircle },
+      { id: 'profile', label: 'Profil', icon: UserRound },
+    ],
+    []
+  );
 
   useEffect(() => {
     if (!mode) return;
-    setActiveTab((prev) => {
-      if (navItems.some((item) => item.id === prev)) return prev;
-      return mode === 'gaming_hub' ? 'gaming' : 'chats';
-    });
+    setActiveTab((prev) => (navItems.some((item) => item.id === prev) ? prev : 'chats'));
   }, [mode, navItems]);
 
   useEffect(() => {
@@ -177,7 +165,7 @@ export const MobileAndroidApp: React.FC<MobileAndroidAppProps> = ({ platform = '
   }
 
   const avatarName = profile?.display_name || user.email || 'StarYak Nutzer';
-  const startTab: MobileTab = mode === 'gaming_hub' ? 'gaming' : 'chats';
+  const startTab: MobileTab = 'chats';
 
   return (
     <div className="sy-mobile-root">
@@ -238,10 +226,6 @@ export const MobileAndroidApp: React.FC<MobileAndroidAppProps> = ({ platform = '
                 onRetry={reload}
               />
             </div>
-          </div>
-        ) : activeTab === 'gaming' ? (
-          <div className="h-full px-4 py-4">
-            <GamingHubPanel variant="mobile" />
           </div>
         ) : (
           <div className="sse-scroll h-full overflow-y-auto px-4 py-4">

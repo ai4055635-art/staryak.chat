@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Gamepad2, Lock, MessagesSquare } from 'lucide-react';
+import { Check, Lock, MessagesSquare } from 'lucide-react';
 import { ACCOUNT_MODE_OPTIONS, type AccountMode } from '../lib/modes';
 
 interface ModeSelectorProps {
@@ -9,9 +9,9 @@ interface ModeSelectorProps {
 }
 
 const ICONS: Record<AccountMode, React.ComponentType<{ className?: string }>> = {
-  combo: Gamepad2,
-  gaming_hub: Gamepad2,
-  personal: MessagesSquare,
+  combo: MessagesSquare,
+  gaming_hub: MessagesSquare,
+  personal: Lock,
 };
 
 export const ModeSelector: React.FC<ModeSelectorProps> = ({ value, onSelect, disabled }) => {

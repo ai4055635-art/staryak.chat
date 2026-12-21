@@ -408,7 +408,7 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
         <div>
           <h3 className="text-base font-extrabold text-snow">Tarif / Bereich ändern</h3>
           <p className="mt-1 text-sm leading-relaxed text-mist">
-            Aktuell: {accountModeLabel(profile?.account_mode ?? null)}. Alle drei Tarife sind
+            Aktuell: {accountModeLabel(profile?.account_mode ?? null)}. Alle Tarife sind
             kostenlos. Die Navigation und Startansicht passen sich sofort an. Deine Chats bleiben
             erhalten.
           </p>

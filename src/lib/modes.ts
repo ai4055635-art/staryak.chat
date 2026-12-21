@@ -1,5 +1,4 @@
 export type AccountMode = 'combo' | 'gaming_hub' | 'personal';
-
 export interface AccountModeOption {
   id: AccountMode;
   title: string;
@@ -10,22 +9,12 @@ export interface AccountModeOption {
 export const ACCOUNT_MODE_OPTIONS: AccountModeOption[] = [
   {
     id: 'combo',
-    title: 'StarYak Gaming Hub + Privat',
-    description: 'Alles in einer App: private Chats und der StarYak Gaming Hub.',
+    title: 'StarYak Chat',
+    description: 'Private Direktchats und Gruppen mit Telefonie in einer App.',
     features: [
       'Private Chats & Gruppen über @benutzername',
-      'StarYak Gaming Hub mit Discord-Kanälen',
-      '„Sprachkanal in Discord öffnen“-Button',
-    ],
-  },
-  {
-    id: 'gaming_hub',
-    title: 'Nur StarYak Gaming Hub',
-    description: 'Startet direkt im StarYak Gaming Hub. Private Chats werden ausgeblendet.',
-    features: [
-      'Discord-Textkanäle lesen und schreiben',
-      'Sprachkanäle direkt in Discord öffnen',
-      'Private Chats bleiben gespeichert und sind ausgeblendet',
+      'Sprach- und Videoanrufe zwischen StarYak-Nutzern',
+      'Nachrichten in Echtzeit über Supabase',
     ],
   },
   {
@@ -35,7 +24,7 @@ export const ACCOUNT_MODE_OPTIONS: AccountModeOption[] = [
     features: [
       'Private Direktchats',
       'Private Gruppen',
-      'Der StarYak Gaming Hub wird komplett ausgeblendet',
+      'Volle Kontrolle über deine privaten Chats',
     ],
   },
 ];
@@ -45,6 +34,7 @@ export function isAccountMode(value: unknown): value is AccountMode {
 }
 
 export function accountModeLabel(mode: AccountMode | null): string {
+  if (mode === 'gaming_hub') return 'StarYak Chat';
   const found = ACCOUNT_MODE_OPTIONS.find((option) => option.id === mode);
   return found ? found.title : 'Nicht gewählt';
 }
