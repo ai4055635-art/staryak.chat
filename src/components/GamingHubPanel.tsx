@@ -795,45 +795,75 @@ export const GamingHubPanel: React.FC<GamingHubPanelProps> = ({ variant }) => {
                     <p className="text-sm text-mist">Keine Sprachkanäle gefunden.</p>
                   ) : (
                     <div className="flex flex-col gap-2">
-                      {voiceChannels.map((channel) => (
-                        <div
-                          key={channel.id}
-                          className="sse-card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
-                        >
-                          <span className="flex min-w-0 items-center gap-3">
-                            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-line bg-brand/15 text-brand-soft">
-                              <Volume2 className="h-5 w-5" />
+                      {voiceChannels.map((channel) => {
+                        const joinDisabled = Boolean(voiceConnectId) || Boolean(voiceCall);
+                        return (
+                          <div
+                            key={channel.id}
+                            role="button"
+                            tabIndex={0}
+                            aria-label={`Sprachkanal ${channel.name} beitreten`}
+                            aria-disabled={joinDisabled}
+                            onClick={() => {
+                              if (!joinDisabled) void handleJoinVoice(channel);
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.target !== event.currentTarget) return;
+                              if (event.key !== 'Enter' && event.key !== ' ') return;
+                              event.preventDefault();
+                              if (!joinDisabled) void handleJoinVoice(channel);
+                            }}
+                            className={`sse-card flex flex-col gap-3 p-4 transition-colors sm:flex-row sm:items-center sm:justify-between ${
+                              joinDisabled
+                                ? 'cursor-default'
+                                : 'cursor-pointer hover:border-line-strong'
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-3">
+                              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-line bg-brand/15 text-brand-soft">
+                                {voiceConnectId === channel.id ? (
+                                  <Loader2 className="h-5 w-5 animate-spin" />
+                                ) : (
+                                  <Volume2 className="h-5 w-5" />
+                                )}
+                              </span>
+                              <span className="truncate text-sm font-bold text-snow">
+                                {channel.name}
+                              </span>
                             </span>
-                            <span className="truncate text-sm font-bold text-snow">
-                              {channel.name}
-                            </span>
-                          </span>
-                          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                            <button
-                              type="button"
-                              onClick={() => void handleJoinVoice(channel)}
-                              disabled={Boolean(voiceConnectId) || Boolean(voiceCall)}
-                              className="sse-btn-secondary sy-tap min-h-[48px] justify-center text-sm disabled:opacity-60"
-                            >
-                              {voiceConnectId === channel.id ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                <Phone className="h-4 w-4" />
-                              )}
-                              In der App sprechen
-                            </button>
-                            <a
-                              href={`https://discord.com/channels/${linkedGuild.id}/${channel.id}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="sse-btn-primary sy-tap min-h-[48px] justify-center text-sm"
-                            >
-                              <ExternalLink className="h-4 w-4" />
-                              Sprachkanal in Discord öffnen
-                            </a>
+                            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                              <button
+                                type="button"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void handleJoinVoice(channel);
+                                }}
+                                disabled={joinDisabled}
+                                className="sse-btn-secondary sy-tap min-h-[48px] justify-center text-sm disabled:opacity-60"
+                              >
+                                {voiceConnectId === channel.id ? (
+                                  <Loader2 className="h-4 w-4 animate-spin" />
+                                ) : (
+                                  <Phone className="h-4 w-4" />
+                                )}
+                                {voiceConnectId === channel.id
+                                  ? 'Verbinde …'
+                                  : 'In der App sprechen'}
+                              </button>
+                              <a
+                                href={`https://discord.com/channels/${linkedGuild.id}/${channel.id}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                onClick={(event) => event.stopPropagation()}
+                                className="sse-btn-primary sy-tap min-h-[48px] justify-center text-sm"
+                              >
+                                <ExternalLink className="h-4 w-4" />
+                                Sprachkanal in Discord öffnen
+                              </a>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </section>
