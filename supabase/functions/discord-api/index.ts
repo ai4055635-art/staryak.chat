@@ -30,7 +30,14 @@ class DiscordError extends Error {
 
 const USER_AGENT = 'DiscordBot (https://www.staryak.chat, 1.0)';
 const MANAGE_GUILD = 0x20n;
-const BOT_PERMISSIONS = '84992'; // View Channels, Send Messages, Read Message History, Embed Links
+const BOT_PERMISSIONS = '3230720'; // View Channels, Send Messages, Read History, Embed Links, Connect, Speak
+const VOICE_CHANNEL_TYPES = [2, 13];
+
+function base64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
 const TEXT_CHANNEL_TYPES = [0, 5];
 
 Deno.serve(async (req: Request) => {
@@ -495,6 +502,57 @@ Deno.serve(async (req: Request) => {
           author: authorName,
           bot: Boolean(author?.bot),
           created_at: String(raw?.timestamp ?? new Date().toISOString()),
+        },
+      });
+    }
+
+    if (body.action === 'voice_token') {
+      if (!/^\d+$/.test(channelId)) return json(400, { error: 'Kanal-ID fehlt.' });
+      const bridgeUrl = (Deno.env.get('BRIDGE_URL') || '').trim().replace(/\/+$/, '');
+      const bridgeSecret = (Deno.env.get('BRIDGE_SHARED_SECRET') || '').trim();
+      if (!bridgeUrl || !bridgeSecret) {
+        return json(503, {
+          error:
+            'Der Discord-Sprachdienst ist noch nicht eingerichtet. Bitte BRIDGE_URL und BRIDGE_SHARED_SECRET als Supabase-Secrets hinterlegen.',
+        });
+      }
+      const linked = await getLinkedGuild();
+      if (!linked) return json(409, { error: 'Verbinde zuerst deinen Discord-Server.' });
+      const channel = (await discord(`/channels/${channelId}`)) as Record<string, unknown> | null;
+      if (String(channel?.guild_id ?? '') !== linked.id) {
+        throw new DiscordError('Dieser Kanal gehört nicht zu deinem verbundenen Discord-Server.', 403);
+      }
+      if (!VOICE_CHANNEL_TYPES.includes(Number(channel?.type))) {
+        throw new DiscordError('Dieser Discord-Kanal ist kein Sprachkanal.', 400);
+      }
+      const payload = {
+        sub: userId,
+        guildId: linked.id,
+        channelId,
+        exp: Math.floor(Date.now() / 1000) + 300,
+      };
+      const bodyB64 = base64Url(new TextEncoder().encode(JSON.stringify(payload)));
+      const key = await crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(bridgeSecret),
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['sign']
+      );
+      const signature = new Uint8Array(
+        await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(bodyB64))
+      );
+      const token = `${bodyB64}.${base64Url(signature)}`;
+      const wsUrl = `${bridgeUrl.replace(/^http/i, 'ws')}/ws`;
+      return json(200, {
+        url: bridgeUrl,
+        wsUrl,
+        token,
+        expiresAt: payload.exp,
+        channel: {
+          id: channelId,
+          name: String(channel?.name ?? 'Sprachkanal'),
+          type: Number(channel?.type),
         },
       });
     }

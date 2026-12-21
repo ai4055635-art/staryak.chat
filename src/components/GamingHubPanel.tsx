@@ -7,6 +7,7 @@ import {
   Hash,
   Link2,
   Loader2,
+  Phone,
   RefreshCw,
   Send,
   Unplug,
@@ -14,7 +15,8 @@ import {
 } from 'lucide-react';
 import { MOBILE_ROUTE, isMobileRoute, supabase } from '../lib/supabase';
 import { formatTime } from '../lib/format';
-import { EmptyState, ErrorState } from './StateViews';
+import { Alert, EmptyState, ErrorState } from './StateViews';
+import { DiscordVoiceOverlay } from './DiscordVoiceOverlay';
 
 interface DiscordGuild {
   id: string;
@@ -146,6 +148,14 @@ export const GamingHubPanel: React.FC<GamingHubPanelProps> = ({ variant }) => {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+
+  const [voiceCall, setVoiceCall] = useState<{
+    channelName: string;
+    wsUrl: string;
+    token: string;
+  } | null>(null);
+  const [voiceConnectId, setVoiceConnectId] = useState<string | null>(null);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -353,6 +363,32 @@ export const GamingHubPanel: React.FC<GamingHubPanelProps> = ({ variant }) => {
     }
   };
 
+  const handleJoinVoice = async (channel: DiscordChannel) => {
+    if (voiceConnectId || voiceCall) return;
+    setVoiceError(null);
+    setVoiceConnectId(channel.id);
+    try {
+      const res = await callDiscord<{ wsUrl: string; token: string }>({
+        action: 'voice_token',
+        channelId: channel.id,
+      });
+      setVoiceCall({ channelName: channel.name, wsUrl: res.wsUrl, token: res.token });
+    } catch (err) {
+      setVoiceError(errorText(err, 'Die Sprachverbindung konnte nicht gestartet werden.'));
+    } finally {
+      setVoiceConnectId(null);
+    }
+  };
+
+  const voiceOverlay = voiceCall ? (
+    <DiscordVoiceOverlay
+      channelName={voiceCall.channelName}
+      wsUrl={voiceCall.wsUrl}
+      token={voiceCall.token}
+      onClose={() => setVoiceCall(null)}
+    />
+  ) : null;
+
   const textChannels = channels.filter((channel) => channel.type === 0 || channel.type === 5);
   const voiceChannels = channels.filter((channel) => channel.type === 2 || channel.type === 13);
   const compact = variant === 'mobile';
@@ -462,6 +498,7 @@ export const GamingHubPanel: React.FC<GamingHubPanelProps> = ({ variant }) => {
             </form>
           </div>
         </section>
+        {voiceOverlay}
       </div>
     );
   }
@@ -753,6 +790,7 @@ export const GamingHubPanel: React.FC<GamingHubPanelProps> = ({ variant }) => {
                   <h2 className="text-sm font-extrabold uppercase tracking-wider text-brand-soft">
                     Sprachkanäle
                   </h2>
+                  {voiceError ? <Alert tone="error">{voiceError}</Alert> : null}
                   {voiceChannels.length === 0 ? (
                     <p className="text-sm text-mist">Keine Sprachkanäle gefunden.</p>
                   ) : (
@@ -770,15 +808,30 @@ export const GamingHubPanel: React.FC<GamingHubPanelProps> = ({ variant }) => {
                               {channel.name}
                             </span>
                           </span>
-                          <a
-                            href={`https://discord.com/channels/${linkedGuild.id}/${channel.id}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="sse-btn-primary sy-tap min-h-[48px] justify-center text-sm"
-                          >
-                            <ExternalLink className="h-4 w-4" />
-                            Sprachkanal in Discord öffnen
-                          </a>
+                          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                            <button
+                              type="button"
+                              onClick={() => void handleJoinVoice(channel)}
+                              disabled={Boolean(voiceConnectId) || Boolean(voiceCall)}
+                              className="sse-btn-secondary sy-tap min-h-[48px] justify-center text-sm disabled:opacity-60"
+                            >
+                              {voiceConnectId === channel.id ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : (
+                                <Phone className="h-4 w-4" />
+                              )}
+                              In der App sprechen
+                            </button>
+                            <a
+                              href={`https://discord.com/channels/${linkedGuild.id}/${channel.id}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="sse-btn-primary sy-tap min-h-[48px] justify-center text-sm"
+                            >
+                              <ExternalLink className="h-4 w-4" />
+                              Sprachkanal in Discord öffnen
+                            </a>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -789,6 +842,7 @@ export const GamingHubPanel: React.FC<GamingHubPanelProps> = ({ variant }) => {
           </div>
         )}
       </div>
+      {voiceOverlay}
     </div>
   );
 };

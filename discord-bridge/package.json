@@ -1,0 +1,21 @@
+{
+  "name": "staryak-discord-bridge",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "WebRTC-Bridge zwischen StarYak Chat und Discord-Sprachkanälen",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@discordjs/opus": "^0.11.0",
+    "@discordjs/voice": "^0.19.2",
+    "@roamhq/wrtc": "^0.10.0",
+    "@snazzah/davey": "^0.2.1",
+    "discord.js": "^14.28.1",
+    "ws": "^8.23.4"
+  }
+}
