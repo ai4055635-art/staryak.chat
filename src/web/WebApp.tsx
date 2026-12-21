@@ -52,11 +52,6 @@ export const WebApp: React.FC = () => {
   );
 
   useEffect(() => {
-    if (!mode) return;
-    setActiveTab((prev) => (navItems.some((item) => item.id === prev) ? prev : 'chats'));
-  }, [mode, navItems]);
-
-  useEffect(() => {
     if (!selectedChatId) return;
     if (loading) return;
     if (!chats.some((chat) => chat.id === selectedChatId)) {
@@ -115,7 +110,7 @@ export const WebApp: React.FC = () => {
 
   const avatarName = profile?.display_name || user.email || 'StarYak Nutzer';
   const showBanner = !online || connection === 'reconnecting';
-  const startTab: WebTab = 'chats';
+
 
   return (
     <div className="sse-shell-bg flex h-[100dvh] flex-col overflow-hidden lg:flex-row">
@@ -189,7 +184,7 @@ export const WebApp: React.FC = () => {
           <button
             type="button"
             onClick={() => {
-              setActiveTab(startTab);
+              setActiveTab('chats');
               setSelectedChatId(null);
             }}
             className="sy-tap"

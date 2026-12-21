@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff } from 'lucide-react';
-import { useCall } from '../state/CallContext';
+import { useCall, type ActiveCall } from '../state/CallContext';
 import { Avatar } from './Avatar';
 import {
   playCallEndTone,
@@ -97,16 +97,20 @@ export const CallOverlay: React.FC = () => {
     return stop;
   }, [ringingPhase, activeId]);
 
-  // Ton beim Auflegen/Beenden: wenn ein aktiver Anruf verschwindet.
+  // Ton beim Auflegen/Beenden: wenn ein Anruf ohne Fehler endet.
   const hadCallRef = useRef(false);
+  const lastPhaseRef = useRef<ActiveCall['phase'] | null>(null);
   useEffect(() => {
     if (active) {
       hadCallRef.current = true;
+      lastPhaseRef.current = active.phase;
       return;
     }
+    const wasFailed = lastPhaseRef.current === 'failed';
+    lastPhaseRef.current = null;
     if (hadCallRef.current) {
       hadCallRef.current = false;
-      playCallEndTone();
+      if (!wasFailed) playCallEndTone();
     }
   }, [active]);
 

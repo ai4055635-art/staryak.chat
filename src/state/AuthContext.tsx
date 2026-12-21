@@ -69,7 +69,12 @@ function normalizeProfileRow(data: unknown): Profile | null {
   return {
     id: String(row.id),
     username: String(row.username || ''),
-    account_mode: isAccountMode(row.account_mode) ? row.account_mode : null,
+    // Alter Gaming-Hub-Modus gilt jetzt als normaler Chat-Modus.
+    account_mode: isAccountMode(row.account_mode)
+      ? row.account_mode === 'gaming_hub'
+        ? 'combo'
+        : row.account_mode
+      : null,
     display_name: String(row.display_name || ''),
     about: String(row.about || ''),
     avatar_url: row.avatar_url ? String(row.avatar_url) : null,

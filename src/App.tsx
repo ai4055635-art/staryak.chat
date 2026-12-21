@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import { unlockCallAudio } from './lib/callSounds';
 import { AuthProvider, useAuth } from './state/AuthContext';
 import { CallProvider } from './state/CallContext';
 import { CallOverlay } from './components/CallOverlay';
@@ -73,6 +74,19 @@ const RoutedApp: React.FC = () => {
 };
 
 export default function App() {
+  // Tonausgabe beim ersten Kontakt freischalten, damit Klingeltöne auch mobil laufen.
+  useEffect(() => {
+    const handler = () => unlockCallAudio();
+    window.addEventListener('pointerdown', handler, { passive: true });
+    window.addEventListener('keydown', handler);
+    window.addEventListener('touchstart', handler, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handler);
+      window.removeEventListener('keydown', handler);
+      window.removeEventListener('touchstart', handler);
+    };
+  }, []);
+
   return (
     <AppErrorBoundary>
       <AuthProvider>

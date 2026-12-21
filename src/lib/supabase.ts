@@ -56,6 +56,3 @@ export function mobilePlatformForPath(pathname: string): MobilePlatform | null {
   return null;
 }
 
-export function isMobileRoute(pathname: string): boolean {
-  return mobilePlatformForPath(pathname) !== null;
-}

@@ -58,11 +58,6 @@ export const MobileAndroidApp: React.FC<MobileAndroidAppProps> = ({ platform = '
   );
 
   useEffect(() => {
-    if (!mode) return;
-    setActiveTab((prev) => (navItems.some((item) => item.id === prev) ? prev : 'chats'));
-  }, [mode, navItems]);
-
-  useEffect(() => {
     const onPopState = () => {
       setSelectedChatId(null);
     };
@@ -165,7 +160,7 @@ export const MobileAndroidApp: React.FC<MobileAndroidAppProps> = ({ platform = '
   }
 
   const avatarName = profile?.display_name || user.email || 'StarYak Nutzer';
-  const startTab: MobileTab = 'chats';
+
 
   return (
     <div className="sy-mobile-root">
@@ -176,7 +171,7 @@ export const MobileAndroidApp: React.FC<MobileAndroidAppProps> = ({ platform = '
         <div className="flex items-center justify-between gap-3">
           <button
             type="button"
-            onClick={() => setActiveTab(startTab)}
+            onClick={() => setActiveTab('chats')}
             className="sy-tap flex items-center gap-2.5"
             aria-label="Zur Startansicht"
           >
