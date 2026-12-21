@@ -11,9 +11,11 @@ import {
   RefreshCw,
   Send,
   Unplug,
+  Video,
   Volume2,
 } from 'lucide-react';
 import { MOBILE_ROUTE, isMobileRoute, supabase } from '../lib/supabase';
+import { useCall } from '../state/CallContext';
 import { formatTime } from '../lib/format';
 import { Alert, EmptyState, ErrorState } from './StateViews';
 import { DiscordVoiceOverlay } from './DiscordVoiceOverlay';
@@ -45,6 +47,13 @@ interface DiscordMessage {
   author: string;
   bot: boolean;
   created_at: string;
+}
+
+interface CallContact {
+  conversationId: string;
+  userId: string;
+  name: string;
+  avatar: string | null;
 }
 
 interface GamingHubPanelProps {
@@ -156,6 +165,58 @@ export const GamingHubPanel: React.FC<GamingHubPanelProps> = ({ variant }) => {
   } | null>(null);
   const [voiceConnectId, setVoiceConnectId] = useState<string | null>(null);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+
+  const { startCall, active: activeCall } = useCall();
+  const [callContacts, setCallContacts] = useState<CallContact[] | null>(null);
+  const [callContactsError, setCallContactsError] = useState<string | null>(null);
+  const [callError, setCallError] = useState<string | null>(null);
+  const [callBusyId, setCallBusyId] = useState<string | null>(null);
+  const [callReloadKey, setCallReloadKey] = useState(0);
+
+  useEffect(() => {
+    if (!supabase) {
+      setCallContacts([]);
+      return;
+    }
+    let cancelled = false;
+    setCallContactsError(null);
+    supabase
+      .rpc('list_my_chats')
+      .then(({ data, error }) => {
+        if (cancelled) return;
+        if (error) {
+          setCallContactsError('Kontakte konnten nicht geladen werden.');
+          setCallContacts([]);
+          return;
+        }
+        const rows = (Array.isArray(data) ? data : []) as Array<{
+          id?: string;
+          kind?: string;
+          other_user_id?: string | null;
+          other_name?: string | null;
+          other_avatar?: string | null;
+        }>;
+        const list: CallContact[] = [];
+        for (const row of rows) {
+          if (row.kind !== 'direct' || !row.id || !row.other_user_id) continue;
+          list.push({
+            conversationId: String(row.id),
+            userId: String(row.other_user_id),
+            name: String(row.other_name || 'Unbekannt'),
+            avatar: row.other_avatar ? String(row.other_avatar) : null,
+          });
+        }
+        setCallContacts(list);
+      }, () => {
+        if (!cancelled) {
+          setCallContactsError('Kontakte konnten nicht geladen werden.');
+          setCallContacts([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [callReloadKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -363,6 +424,23 @@ export const GamingHubPanel: React.FC<GamingHubPanelProps> = ({ variant }) => {
     }
   };
 
+  const handleStartCall = async (contact: CallContact, kind: 'audio' | 'video') => {
+    if (callBusyId || activeCall) return;
+    setCallError(null);
+    setCallBusyId(contact.conversationId);
+    try {
+      await startCall({
+        conversationId: contact.conversationId,
+        kind,
+        peer: { id: contact.userId, name: contact.name, avatar: contact.avatar },
+      });
+    } catch (err) {
+      setCallError(errorText(err, 'Anruf konnte nicht gestartet werden.'));
+    } finally {
+      setCallBusyId(null);
+    }
+  };
+
   const handleJoinVoice = async (channel: DiscordChannel) => {
     if (voiceConnectId || voiceCall) return;
     setVoiceError(null);
@@ -536,6 +614,92 @@ export const GamingHubPanel: React.FC<GamingHubPanelProps> = ({ variant }) => {
       ) : null}
 
       <div className="sse-scroll min-h-0 flex-1 overflow-y-auto pr-1">
+        <section className="sse-card mb-4 flex flex-col gap-3 p-4" aria-label="StarYak-Anrufe">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-base font-extrabold text-snow">In der App telefonieren</h2>
+              <p className="mt-1 text-sm text-mist">
+                Sprachanruf oder Videoanruf an andere StarYak-Nutzer, direkt per WebRTC ohne
+                Discord.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCallReloadKey((key) => key + 1)}
+              className="sse-icon-btn sy-tap shrink-0"
+              aria-label="Kontakte aktualisieren"
+              title="Aktualisieren"
+            >
+              <RefreshCw className="h-4 w-4" />
+            </button>
+          </div>
+          {callError ? <Alert tone="error">{callError}</Alert> : null}
+          {callContacts === null ? (
+            <div className="flex flex-col gap-2" aria-label="Kontakte werden geladen">
+              {[0, 1].map((item) => (
+                <div key={item} className="sse-skeleton h-14 w-full rounded-2xl" />
+              ))}
+            </div>
+          ) : callContactsError ? (
+            <p className="text-sm text-danger">{callContactsError}</p>
+          ) : callContacts.length === 0 ? (
+            <p className="text-sm text-mist">
+              Noch keine direkten Chats. Lege zuerst im Chat-Bereich einen privaten Direktchat an,
+              dann kannst du hier anrufen.
+            </p>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {callContacts.map((contact) => {
+                const disabled = Boolean(callBusyId) || Boolean(activeCall);
+                return (
+                  <div
+                    key={contact.conversationId}
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-panel-2 p-3"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-gradient-to-br from-brand to-brand-soft text-sm font-extrabold text-white">
+                        {contact.name.trim().charAt(0).toUpperCase() || '?'}
+                      </span>
+                      <span className="truncate text-sm font-bold text-snow">{contact.name}</span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleStartCall(contact, 'audio')}
+                        disabled={disabled}
+                        className="sse-btn-secondary sy-tap min-h-[44px] px-3 text-xs disabled:opacity-50"
+                        aria-label={`Sprachanruf mit ${contact.name}`}
+                        title="Sprachanruf"
+                      >
+                        {callBusyId === contact.conversationId ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Phone className="h-4 w-4" />
+                        )}
+                        Anrufen
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleStartCall(contact, 'video')}
+                        disabled={disabled}
+                        className="sse-btn-secondary sy-tap grid h-11 w-11 place-items-center rounded-full disabled:opacity-50"
+                        aria-label={`Videoanruf mit ${contact.name}`}
+                        title="Videoanruf"
+                      >
+                        {callBusyId === contact.conversationId ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Video className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
         {guildsLoading ? (
           <div className="flex flex-col gap-3" aria-label="Discord-Server werden geladen">
             {[0, 1, 2].map((item) => (
