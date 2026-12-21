@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Download,
   Eye,
   EyeOff,
   KeyRound,
@@ -13,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../state/AuthContext';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
-import { IOS_INSTALL_URL, OPERATOR_URL, SITE_URL, supabase } from '../lib/supabase';
+import { OPERATOR_URL, SITE_URL, supabase } from '../lib/supabase';
 import { Logo } from '../components/Logo';
 import { QrLoginPanel } from '../components/QrLoginPanel';
 import { Alert, ConfigMissingState, ConnectionBanner } from '../components/StateViews';
@@ -205,20 +204,6 @@ export const WebAuthScreen: React.FC = () => {
               Klare Lade-, Leer- und Fehlerzustände – alle Inhalte kommen aus Supabase.
             </li>
           </ul>
-          <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
-            <a
-              href={IOS_INSTALL_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="sse-btn-secondary sy-tap inline-flex min-h-[48px] w-fit items-center justify-center gap-2 px-5 text-sm"
-            >
-              <Download className="h-4 w-4" />
-              StarYak Chat für iOS installieren
-            </a>
-            <span className="text-xs leading-relaxed text-mist">
-              Lädt das iOS-Installationsprofil für die mobile Ansicht herunter.
-            </span>
-          </div>
         </section>
 
         <section className="sse-card w-full max-w-md justify-self-center p-5 sm:p-7 lg:justify-self-end">
