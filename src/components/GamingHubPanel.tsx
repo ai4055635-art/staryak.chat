@@ -18,7 +18,6 @@ import { MOBILE_ROUTE, isMobileRoute, supabase } from '../lib/supabase';
 import { useCall } from '../state/CallContext';
 import { formatTime } from '../lib/format';
 import { Alert, EmptyState, ErrorState } from './StateViews';
-import { DiscordVoiceOverlay } from './DiscordVoiceOverlay';
 
 interface DiscordGuild {
   id: string;
@@ -157,14 +156,6 @@ export const GamingHubPanel: React.FC<GamingHubPanelProps> = ({ variant }) => {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
-
-  const [voiceCall, setVoiceCall] = useState<{
-    channelName: string;
-    wsUrl: string;
-    token: string;
-  } | null>(null);
-  const [voiceConnectId, setVoiceConnectId] = useState<string | null>(null);
-  const [voiceError, setVoiceError] = useState<string | null>(null);
 
   const { startCall, active: activeCall } = useCall();
   const [callContacts, setCallContacts] = useState<CallContact[] | null>(null);
@@ -441,32 +432,6 @@ export const GamingHubPanel: React.FC<GamingHubPanelProps> = ({ variant }) => {
     }
   };
 
-  const handleJoinVoice = async (channel: DiscordChannel) => {
-    if (voiceConnectId || voiceCall) return;
-    setVoiceError(null);
-    setVoiceConnectId(channel.id);
-    try {
-      const res = await callDiscord<{ wsUrl: string; token: string }>({
-        action: 'voice_token',
-        channelId: channel.id,
-      });
-      setVoiceCall({ channelName: channel.name, wsUrl: res.wsUrl, token: res.token });
-    } catch (err) {
-      setVoiceError(errorText(err, 'Die Sprachverbindung konnte nicht gestartet werden.'));
-    } finally {
-      setVoiceConnectId(null);
-    }
-  };
-
-  const voiceOverlay = voiceCall ? (
-    <DiscordVoiceOverlay
-      channelName={voiceCall.channelName}
-      wsUrl={voiceCall.wsUrl}
-      token={voiceCall.token}
-      onClose={() => setVoiceCall(null)}
-    />
-  ) : null;
-
   const textChannels = channels.filter((channel) => channel.type === 0 || channel.type === 5);
   const voiceChannels = channels.filter((channel) => channel.type === 2 || channel.type === 13);
   const compact = variant === 'mobile';
@@ -576,7 +541,6 @@ export const GamingHubPanel: React.FC<GamingHubPanelProps> = ({ variant }) => {
             </form>
           </div>
         </section>
-        {voiceOverlay}
       </div>
     );
   }
@@ -954,80 +918,34 @@ export const GamingHubPanel: React.FC<GamingHubPanelProps> = ({ variant }) => {
                   <h2 className="text-sm font-extrabold uppercase tracking-wider text-brand-soft">
                     Sprachkanäle
                   </h2>
-                  {voiceError ? <Alert tone="error">{voiceError}</Alert> : null}
                   {voiceChannels.length === 0 ? (
                     <p className="text-sm text-mist">Keine Sprachkanäle gefunden.</p>
                   ) : (
                     <div className="flex flex-col gap-2">
-                      {voiceChannels.map((channel) => {
-                        const joinDisabled = Boolean(voiceConnectId) || Boolean(voiceCall);
-                        return (
-                          <div
-                            key={channel.id}
-                            role="button"
-                            tabIndex={0}
-                            aria-label={`Sprachkanal ${channel.name} beitreten`}
-                            aria-disabled={joinDisabled}
-                            onClick={() => {
-                              if (!joinDisabled) void handleJoinVoice(channel);
-                            }}
-                            onKeyDown={(event) => {
-                              if (event.target !== event.currentTarget) return;
-                              if (event.key !== 'Enter' && event.key !== ' ') return;
-                              event.preventDefault();
-                              if (!joinDisabled) void handleJoinVoice(channel);
-                            }}
-                            className={`sse-card flex flex-col gap-3 p-4 transition-colors sm:flex-row sm:items-center sm:justify-between ${
-                              joinDisabled
-                                ? 'cursor-default'
-                                : 'cursor-pointer hover:border-line-strong'
-                            }`}
-                          >
-                            <span className="flex min-w-0 items-center gap-3">
-                              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-line bg-brand/15 text-brand-soft">
-                                {voiceConnectId === channel.id ? (
-                                  <Loader2 className="h-5 w-5 animate-spin" />
-                                ) : (
-                                  <Volume2 className="h-5 w-5" />
-                                )}
-                              </span>
-                              <span className="truncate text-sm font-bold text-snow">
-                                {channel.name}
-                              </span>
+                      {voiceChannels.map((channel) => (
+                        <div
+                          key={channel.id}
+                          className="sse-card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
+                        >
+                          <span className="flex min-w-0 items-center gap-3">
+                            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-line bg-brand/15 text-brand-soft">
+                              <Volume2 className="h-5 w-5" />
                             </span>
-                            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                              <button
-                                type="button"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  void handleJoinVoice(channel);
-                                }}
-                                disabled={joinDisabled}
-                                className="sse-btn-secondary sy-tap min-h-[48px] justify-center text-sm disabled:opacity-60"
-                              >
-                                {voiceConnectId === channel.id ? (
-                                  <Loader2 className="h-4 w-4 animate-spin" />
-                                ) : (
-                                  <Phone className="h-4 w-4" />
-                                )}
-                                {voiceConnectId === channel.id
-                                  ? 'Verbinde …'
-                                  : 'In der App sprechen'}
-                              </button>
-                              <a
-                                href={`https://discord.com/channels/${linkedGuild.id}/${channel.id}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                onClick={(event) => event.stopPropagation()}
-                                className="sse-btn-primary sy-tap min-h-[48px] justify-center text-sm"
-                              >
-                                <ExternalLink className="h-4 w-4" />
-                                Sprachkanal in Discord öffnen
-                              </a>
-                            </div>
-                          </div>
-                        );
-                      })}
+                            <span className="truncate text-sm font-bold text-snow">
+                              {channel.name}
+                            </span>
+                          </span>
+                          <a
+                            href={`https://discord.com/channels/${linkedGuild.id}/${channel.id}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="sse-btn-primary sy-tap min-h-[48px] justify-center text-sm"
+                          >
+                            <ExternalLink className="h-4 w-4" />
+                            Sprachkanal in Discord öffnen
+                          </a>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </section>
@@ -1036,7 +954,6 @@ export const GamingHubPanel: React.FC<GamingHubPanelProps> = ({ variant }) => {
           </div>
         )}
       </div>
-      {voiceOverlay}
     </div>
   );
 };
