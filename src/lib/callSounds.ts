@@ -1,4 +1,56 @@
-// Eingebaute Klingeltöne für WebRTC-Anrufe (Web Audio API, keine Audiodateien nötig).
+// Klingeltöne für WebRTC-Anrufe.
+// Eingehend: eigene Audiodatei (public/sounds), ausgehend: eigene Audiodatei (public/sounds).
+// Auflege-Ton: kurzer Ton per Web Audio.
+
+const INCOMING_TONE_URL = '/sounds/staryak-klingelton-eingehend.mp3';
+const OUTGOING_TONE_URL = '/sounds/staryak-freiton-ausgehend.mp3';
+
+function startLoop(url: string): () => void {
+  if (typeof window === 'undefined' || typeof Audio === 'undefined') return () => undefined;
+  let audio: HTMLAudioElement;
+  try {
+    audio = new Audio(url);
+  } catch {
+    return () => undefined;
+  }
+  audio.loop = true;
+  audio.preload = 'auto';
+  audio.volume = 1;
+
+  const tryPlay = () => {
+    void audio.play().catch(() => undefined);
+  };
+  // Falls der Browser Autoplay blockiert, beim ersten Tippen/Klick erneut starten.
+  const onGesture = () => {
+    if (audio.paused) tryPlay();
+  };
+
+  tryPlay();
+  window.addEventListener('pointerdown', onGesture);
+  window.addEventListener('keydown', onGesture);
+
+  return () => {
+    window.removeEventListener('pointerdown', onGesture);
+    window.removeEventListener('keydown', onGesture);
+    try {
+      audio.pause();
+      audio.currentTime = 0;
+    } catch {
+      // ignorieren
+    }
+    audio.src = '';
+  };
+}
+
+/** Klingelton bei eingehendem Anruf (Datei, Endlosschleife bis zum Stopp). */
+export function startIncomingRingtone(): () => void {
+  return startLoop(INCOMING_TONE_URL);
+}
+
+/** Freizeichenton für ausgehende Anrufe (Datei, Endlosschleife bis zum Stopp). */
+export function startOutgoingRingtone(): () => void {
+  return startLoop(OUTGOING_TONE_URL);
+}
 
 let sharedContext: AudioContext | null = null;
 
@@ -18,12 +70,6 @@ function getAudioContext(): AudioContext | null {
     }
   }
   return sharedContext;
-}
-
-function resumeContext(ctx: AudioContext) {
-  if (ctx.state === 'suspended') {
-    void ctx.resume().catch(() => undefined);
-  }
 }
 
 function playTone(
@@ -47,46 +93,13 @@ function playTone(
   osc.stop(startAt + duration + 0.02);
 }
 
-/**
- * Startet das Klingeln für einen eingehenden Anruf.
- * Gibt eine Funktion zurück, die das Klingeln wieder stoppt.
- */
-export function startIncomingRingtone(): () => void {
-  const ctx = getAudioContext();
-  if (!ctx) return () => undefined;
-  resumeContext(ctx);
-
-  let stopped = false;
-  const timers: number[] = [];
-
-  const ringOnce = () => {
-    if (stopped) return;
-    const ctxNow = getAudioContext();
-    if (!ctxNow) return;
-    resumeContext(ctxNow);
-    const t = ctxNow.currentTime + 0.03;
-    // Zwei kurze Doppeltöne, dann Pause (klassisches Klingeln).
-    playTone(ctxNow, t, 0.32, 880, 0.18);
-    playTone(ctxNow, t + 0.4, 0.32, 880, 0.18);
-    playTone(ctxNow, t + 0.9, 0.32, 660, 0.16);
-  };
-
-  ringOnce();
-  const interval = window.setInterval(ringOnce, 2400);
-  timers.push(interval);
-
-  return () => {
-    if (stopped) return;
-    stopped = true;
-    timers.forEach((id) => window.clearInterval(id));
-  };
-}
-
 /** Kurzer Ton beim Auflegen oder Beenden eines Anrufs. */
 export function playCallEndTone(): void {
   const ctx = getAudioContext();
   if (!ctx) return;
-  resumeContext(ctx);
+  if (ctx.state === 'suspended') {
+    void ctx.resume().catch(() => undefined);
+  }
   const t = ctx.currentTime + 0.02;
   playTone(ctx, t, 0.18, 620, 0.18);
   playTone(ctx, t + 0.2, 0.26, 392, 0.18);

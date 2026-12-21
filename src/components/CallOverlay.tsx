@@ -2,7 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff } from 'lucide-react';
 import { useCall } from '../state/CallContext';
 import { Avatar } from './Avatar';
-import { playCallEndTone, startIncomingRingtone } from '../lib/callSounds';
+import {
+  playCallEndTone,
+  startIncomingRingtone,
+  startOutgoingRingtone,
+} from '../lib/callSounds';
 
 interface CallButtonProps {
   label: string;
@@ -83,13 +87,15 @@ export const CallOverlay: React.FC = () => {
     setBusy(false);
   }, [activeId]);
 
-  // Klingeln bei eingehendem Anruf.
-  const isIncoming = active?.phase === 'incoming';
+  // Klingelton bei eingehendem Anruf, Freizeichenton bei ausgehendem Anruf.
+  const ringingPhase =
+    active?.phase === 'incoming' ? 'incoming' : active?.phase === 'outgoing' ? 'outgoing' : null;
   useEffect(() => {
-    if (!isIncoming) return;
-    const stop = startIncomingRingtone();
+    if (!ringingPhase) return;
+    const stop =
+      ringingPhase === 'incoming' ? startIncomingRingtone() : startOutgoingRingtone();
     return stop;
-  }, [isIncoming, activeId]);
+  }, [ringingPhase, activeId]);
 
   // Ton beim Auflegen/Beenden: wenn ein aktiver Anruf verschwindet.
   const hadCallRef = useRef(false);
