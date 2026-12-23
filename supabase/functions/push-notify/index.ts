@@ -46,6 +46,11 @@ interface PushPayload {
   tag: string;
   icon: string;
   badge: string;
+  type: string;
+  callId: string | null;
+  callKind: string | null;
+  requireInteraction?: boolean;
+  vibrate?: number[];
 }
 
 Deno.serve(async (req: Request) => {
@@ -106,6 +111,10 @@ Deno.serve(async (req: Request) => {
   const chatId = /^[0-9a-f-]{36}$/i.test(conversationId) ? conversationId : null;
   const chatUrl = chatId ? `/?chat=${encodeURIComponent(chatId)}` : '/';
 
+  const callIdRaw = String(body.callId ?? '');
+  const callId = /^[0-9a-f-]{36}$/i.test(callIdRaw) ? callIdRaw : null;
+  const callKind = body.callKind === 'video' ? 'video' : body.callKind === 'audio' ? 'audio' : null;
+
   let notification: PushPayload;
   if (type === 'message') {
     const senderName = String(body.senderName ?? '').trim() || 'Neue Nachricht';
@@ -118,6 +127,26 @@ Deno.serve(async (req: Request) => {
       tag: chatId ? `msg-${chatId}` : 'message',
       icon: '/staryak-logo.png',
       badge: '/favicon.png',
+      type,
+      callId: null,
+      callKind: null,
+    };
+  } else if (type === 'incoming_call') {
+    const callerName = String(body.callerName ?? '').trim() || 'Unbekannt';
+    const kindLabel = callKind === 'video' ? 'Videoanruf' : 'Sprachanruf';
+    notification = {
+      title: `Eingehender ${kindLabel}`,
+      body: `${callerName} ruft an · Tippe zum Annehmen`,
+      url: chatUrl,
+      chatId,
+      tag: callId ? `call-${callId}` : 'call-incoming',
+      icon: '/staryak-logo.png',
+      badge: '/favicon.png',
+      type,
+      callId,
+      callKind,
+      requireInteraction: true,
+      vibrate: [800, 500, 800, 500, 800, 500, 800, 500, 800],
     };
   } else if (type === 'missed_call') {
     const callerName = String(body.callerName ?? '').trim() || 'Unbekannt';
@@ -127,9 +156,12 @@ Deno.serve(async (req: Request) => {
       body: `${callerName} · ${kind}`,
       url: chatUrl,
       chatId,
-      tag: `call-${String(body.callId ?? '')}`,
+      tag: callId ? `call-${callId}` : 'call-missed',
       icon: '/staryak-logo.png',
       badge: '/favicon.png',
+      type,
+      callId,
+      callKind,
     };
   } else {
     return json(400, { error: 'Unbekannter Push-Typ.' });
@@ -164,7 +196,10 @@ Deno.serve(async (req: Request) => {
       await webpush.sendNotification(
         { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
         payloadText,
-        { TTL: type === 'missed_call' ? 600 : 86400 }
+        {
+          TTL: type === 'incoming_call' ? 60 : type === 'missed_call' ? 600 : 86400,
+          urgency: type === 'incoming_call' ? 'high' : 'normal',
+        }
       );
       sent += 1;
     } catch (err) {
@@ -214,11 +249,15 @@ Deno.serve(async (req: Request) => {
           headings: { en: notification.title },
           contents: { en: notification.body },
           url: deepLink,
+          sound: 'default',
+          priority: type === 'incoming_call' ? 10 : 5,
           data: {
             targetUrl: deepLink,
             url: notification.url,
             chatId: notification.chatId,
             type,
+            callId: notification.callId,
+            callKind: notification.callKind,
           },
         }),
       });

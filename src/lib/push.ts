@@ -264,6 +264,19 @@ export async function syncPushSubscription(): Promise<boolean> {
   }
 }
 
+/** Schließt die Klingel-Benachrichtigung eines Anrufs (z. B. nach Annehmen oder Ablehnen). */
+export async function closeCallNotification(callId?: string | null): Promise<void> {
+  if (!callId || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  try {
+    const registration = await navigator.serviceWorker.getRegistration('/');
+    if (!registration) return;
+    const notifications = await registration.getNotifications({ tag: `call-${callId}` });
+    notifications.forEach((notification) => notification.close());
+  } catch {
+    // Benachrichtigung ist optional.
+  }
+}
+
 let promptInFlight: Promise<void> | null = null;
 let promptDoneForUser: string | null = null;
 

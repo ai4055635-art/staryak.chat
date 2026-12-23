@@ -54,17 +54,45 @@ self.addEventListener('push', (event) => {
     data = { body: event.data ? event.data.text() : '' };
   }
   const title = typeof data.title === 'string' && data.title ? data.title : 'StarYak Chat';
+  const isIncomingCall = data.type === 'incoming_call';
   const options = {
     body: typeof data.body === 'string' ? data.body : '',
     icon: typeof data.icon === 'string' && data.icon ? data.icon : DEFAULT_ICON,
     badge: typeof data.badge === 'string' && data.badge ? data.badge : DEFAULT_BADGE,
     tag: typeof data.tag === 'string' && data.tag ? data.tag : undefined,
     renotify: true,
+    silent: false,
+    requireInteraction: Boolean(data.requireInteraction) || isIncomingCall,
+    vibrate: Array.isArray(data.vibrate)
+      ? data.vibrate
+      : isIncomingCall
+        ? [800, 500, 800, 500, 800, 500, 800, 500, 800]
+        : undefined,
     data: {
       url: typeof data.url === 'string' && data.url ? data.url : '/',
+      type: typeof data.type === 'string' ? data.type : '',
+      callId: typeof data.callId === 'string' ? data.callId : null,
+      callKind: typeof data.callKind === 'string' ? data.callKind : null,
+      chatId: typeof data.chatId === 'string' ? data.chatId : null,
     },
   };
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(
+    (async () => {
+      await self.registration.showNotification(title, options);
+      if (isIncomingCall) {
+        // Offene App-Fenster informieren, damit der Klingelton sofort startet.
+        const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (const client of clients) {
+          client.postMessage({
+            type: 'incoming-call-push',
+            callId: options.data.callId,
+            chatId: options.data.chatId,
+            callKind: options.data.callKind,
+          });
+        }
+      }
+    })()
+  );
 });
 
 /**

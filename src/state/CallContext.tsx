@@ -10,6 +10,8 @@ import React, {
 import { useAuth } from './AuthContext';
 import { supabase } from '../lib/supabase';
 import { mapDataError } from '../lib/errors';
+import { onAppResume } from '../lib/appResume';
+import { closeCallNotification } from '../lib/push';
 import type {
   CallKind,
   CallSignalKind,
@@ -433,6 +435,60 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     },
     [failCall, patchActive]
   );
+
+  // Beim Start/Zurückkehren in die App und nach einem Anruf-Push prüfen,
+  // ob gerade ein eingehender Anruf klingelt (z. B. wenn die PWA im Hintergrund war).
+  useEffect(() => {
+    if (!userId || !supabase) return;
+    let cancelled = false;
+    const syncIncomingCall = async () => {
+      if (!supabase || activeRef.current) return;
+      try {
+        const { data, error } = await supabase
+          .from('private_calls')
+          .select('*')
+          .eq('callee_id', userId)
+          .eq('status', 'ringing')
+          .gte('created_at', new Date(Date.now() - 60_000).toISOString())
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (error || !data || cancelled) return;
+        void handleIncomingRow(data as PrivateCallRow);
+      } catch {
+        // Realtime und der nächste Fokus versuchen es erneut.
+      }
+    };
+    void syncIncomingCall();
+    const offResume = onAppResume(() => void syncIncomingCall());
+    const onServiceWorkerMessage = (event: MessageEvent) => {
+      const payload = event.data as { type?: string } | null;
+      if (payload?.type === 'incoming-call-push') void syncIncomingCall();
+    };
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', onServiceWorkerMessage);
+    }
+    return () => {
+      cancelled = true;
+      offResume();
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', onServiceWorkerMessage);
+      }
+    };
+  }, [userId, handleIncomingRow]);
+
+  // Klingel-Benachrichtigung schließen, sobald der Anruf angenommen oder beendet ist.
+  const ringingNotificationIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (active?.phase === 'incoming') {
+      ringingNotificationIdRef.current = active.id;
+      return;
+    }
+    if (ringingNotificationIdRef.current) {
+      void closeCallNotification(ringingNotificationIdRef.current);
+      ringingNotificationIdRef.current = null;
+    }
+  }, [active]);
 
   useEffect(() => {
     const client = supabase;
