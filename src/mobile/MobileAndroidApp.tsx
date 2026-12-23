@@ -1,9 +1,14 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MessageCircle, UserRound, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../state/AuthContext';
 import { useChats } from '../hooks/useChats';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { syncPushSubscription } from '../lib/push';
+import {
+  claimPendingGuestRoom,
+  clearPendingClaim,
+  loadPendingClaim,
+} from '../lib/guest';
 import { Avatar } from '../components/Avatar';
 import { ChatList } from '../components/ChatList';
 import { ChatThread } from '../components/ChatThread';
@@ -46,6 +51,8 @@ export const MobileAndroidApp: React.FC<MobileAndroidAppProps> = ({ platform = '
   const [activeTab, setActiveTab] = useState<MobileTab>('chats');
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [pendingChatId, setPendingChatId] = useState<string | null>(null);
+  const claimBusyRef = useRef(false);
 
   const mode = profile?.account_mode ?? null;
 
@@ -79,6 +86,32 @@ export const MobileAndroidApp: React.FC<MobileAndroidAppProps> = ({ platform = '
     if (!authenticated || !user) return;
     void syncPushSubscription();
   }, [authenticated, user]);
+
+  // Nach Registrierung/Anmeldung den Gast-Raum übernehmen und öffnen.
+  useEffect(() => {
+    if (!authenticated || !user || !profile) return;
+    if (claimBusyRef.current || !loadPendingClaim()) return;
+    claimBusyRef.current = true;
+    void (async () => {
+      try {
+        const conversationId = await claimPendingGuestRoom();
+        if (conversationId) setPendingChatId(conversationId);
+      } catch {
+        clearPendingClaim();
+      } finally {
+        claimBusyRef.current = false;
+        reload();
+      }
+    })();
+  }, [authenticated, user, profile, reload]);
+
+  useEffect(() => {
+    if (!pendingChatId || loading) return;
+    if (!chats.some((chat) => chat.id === pendingChatId)) return;
+    setSelectedChatId(pendingChatId);
+    setActiveTab('chats');
+    setPendingChatId(null);
+  }, [pendingChatId, chats, loading]);
 
   // Push-Benachrichtigungen öffnen den Chat über /?chat=<id>.
   useEffect(() => {

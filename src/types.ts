@@ -22,7 +22,10 @@ export interface ChatSummary {
 export interface MessageRow {
   id: string;
   conversation_id: string;
-  sender_id: string;
+  sender_id: string | null;
+  guest_id?: string | null;
+  guest_name?: string | null;
+  sender_name?: string | null;
   body: string;
   kind: string;
   created_at: string;

@@ -23,10 +23,18 @@ export const WebAuthScreen: React.FC = () => {
   const { status, signIn, signUp, resendConfirmation, requestPasswordReset } = useAuth();
   const online = useNetworkStatus();
 
-  const [tab, setTab] = useState<AuthTab>('login');
+  const [tab, setTab] = useState<AuthTab>(() => {
+    if (typeof window === 'undefined') return 'login';
+    const params = new URLSearchParams(window.location.search);
+    return params.get('register') === '1' ? 'register' : 'login';
+  });
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [displayName, setDisplayName] = useState('');
+  const [displayName, setDisplayName] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    const params = new URLSearchParams(window.location.search);
+    return (params.get('name') || '').slice(0, 60);
+  });
   const [username, setUsername] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);

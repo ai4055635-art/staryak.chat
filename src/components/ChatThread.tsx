@@ -1,11 +1,28 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, MessageCircle, Phone, Send, Loader2, Video } from 'lucide-react';
+import {
+  Check,
+  ChevronLeft,
+  Copy,
+  Link2,
+  Loader2,
+  MessageCircle,
+  Phone,
+  Send,
+  UserPlus,
+  Video,
+} from 'lucide-react';
 import type { CallKind, ChatSummary, PublicProfile } from '../types';
 import type { Profile } from '../state/AuthContext';
 import { useCall } from '../state/CallContext';
 import { useMessages } from '../hooks/useMessages';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { formatDayLabel, formatTime } from '../lib/format';
+import {
+  createGuestLink,
+  getGuestLink,
+  revokeGuestLink,
+  type GuestLinkState,
+} from '../lib/guest';
 import { Avatar } from './Avatar';
 import { ConnectionBadge, ConnectionBanner, EmptyState, ErrorState } from './StateViews';
 
@@ -41,6 +58,11 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [callError, setCallError] = useState<string | null>(null);
+  const [guestLink, setGuestLink] = useState<GuestLinkState | null>(null);
+  const [showGuestLink, setShowGuestLink] = useState(false);
+  const [guestLinkBusy, setGuestLinkBusy] = useState(false);
+  const [guestLinkError, setGuestLinkError] = useState<string | null>(null);
+  const [guestLinkCopied, setGuestLinkCopied] = useState(false);
   const { startCall, active: activeCall } = useCall();
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -57,8 +79,82 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
     setDraft('');
     setSendError(null);
     setCallError(null);
+    setGuestLink(null);
+    setShowGuestLink(false);
+    setGuestLinkError(null);
+    setGuestLinkCopied(false);
     previousCountRef.current = 0;
   }, [chat.id]);
+
+  useEffect(() => {
+    let cancelled = false;
+    getGuestLink(chat.id)
+      .then((state) => {
+        if (!cancelled) setGuestLink(state);
+      })
+      .catch(() => {
+        if (!cancelled) setGuestLink(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [chat.id]);
+
+  const guestLinkUrl = guestLink?.token
+    ? `${window.location.origin}/j/${guestLink.token}`
+    : '';
+
+  const handleGuestLinkClick = async () => {
+    if (guestLink?.active && guestLink.token) {
+      setGuestLinkCopied(false);
+      setShowGuestLink((value) => !value);
+      return;
+    }
+    setGuestLinkBusy(true);
+    setGuestLinkError(null);
+    try {
+      const state = await createGuestLink(chat.id);
+      setGuestLink(state);
+      setShowGuestLink(true);
+      setGuestLinkCopied(false);
+    } catch (err) {
+      setGuestLinkError(
+        err instanceof Error ? err.message : 'Gast-Link konnte nicht erstellt werden.'
+      );
+    } finally {
+      setGuestLinkBusy(false);
+    }
+  };
+
+  const handleCopyGuestLink = async () => {
+    if (!guestLinkUrl) return;
+    try {
+      await navigator.clipboard.writeText(guestLinkUrl);
+      setGuestLinkCopied(true);
+      window.setTimeout(() => setGuestLinkCopied(false), 2000);
+    } catch {
+      setGuestLinkError(
+        'Link konnte nicht automatisch kopiert werden. Bitte markiere den Link und kopiere ihn manuell.'
+      );
+    }
+  };
+
+  const handleRevokeGuestLink = async () => {
+    setGuestLinkBusy(true);
+    setGuestLinkError(null);
+    try {
+      await revokeGuestLink(chat.id);
+      setGuestLink({ token: null, active: false, is_host: true });
+      setShowGuestLink(false);
+      setGuestLinkCopied(false);
+    } catch (err) {
+      setGuestLinkError(
+        err instanceof Error ? err.message : 'Gast-Link konnte nicht deaktiviert werden.'
+      );
+    } finally {
+      setGuestLinkBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (loading) return;
@@ -183,6 +279,23 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
           </h2>
           <p className="truncate text-xs text-mist">{chatSubtitle}</p>
         </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => void handleGuestLinkClick()}
+            disabled={guestLinkBusy}
+            className="sse-btn-secondary sy-tap min-h-[38px] px-3 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+            aria-label="Gast-Link erstellen"
+            title="Gast-Link erstellen"
+          >
+            {guestLinkBusy ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <UserPlus className="h-4 w-4" />
+            )}
+            <span className="hidden sm:inline">Gast-Link erstellen</span>
+          </button>
+        </div>
         {canCall ? (
           <div className="flex shrink-0 items-center gap-1">
             <button
@@ -209,6 +322,49 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
         ) : null}
         <ConnectionBadge online={online} connection={connection} />
       </header>
+
+      {guestLink?.active && guestLink.token && showGuestLink ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-night-2/70 px-3 py-2 sm:px-5">
+          <Link2 className="h-4 w-4 shrink-0 text-brand-soft" />
+          <input
+            readOnly
+            value={guestLinkUrl}
+            aria-label="Gast-Link"
+            onFocus={(event) => event.currentTarget.select()}
+            className="sse-input min-h-[38px] min-w-[180px] flex-1 py-1.5 text-xs"
+          />
+          <button
+            type="button"
+            onClick={() => void handleCopyGuestLink()}
+            className="sse-btn-secondary sy-tap min-h-[38px] px-3 text-xs"
+          >
+            {guestLinkCopied ? (
+              <Check className="h-4 w-4" />
+            ) : (
+              <Copy className="h-4 w-4" />
+            )}
+            {guestLinkCopied ? 'Kopiert' : 'Kopieren'}
+          </button>
+          {guestLink.is_host ? (
+            <button
+              type="button"
+              onClick={() => void handleRevokeGuestLink()}
+              disabled={guestLinkBusy}
+              className="sse-btn-ghost sy-tap min-h-[38px] px-3 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Link deaktivieren
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {guestLinkError ? (
+        <div className="shrink-0 px-3 pt-3 sm:px-5">
+          <div className="sse-alert sse-alert--error text-xs" role="alert">
+            {guestLinkError}
+          </div>
+        </div>
+      ) : null}
 
       {!online || connection === 'reconnecting' ? (
         <div className="shrink-0 px-3 pt-3 sm:px-5">
@@ -258,9 +414,17 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
               const showDay = !previous || dayLabel !== previousDayLabel;
               const mine = message.sender_id === currentUserId;
               const sender =
-                mine && ownPublicProfile ? ownPublicProfile : profiles[message.sender_id];
-              const senderName =
-                sender?.display_name?.trim() || (mine ? 'Ich' : 'Unbekanntes Mitglied');
+                mine && ownPublicProfile
+                  ? ownPublicProfile
+                  : message.sender_id
+                    ? profiles[message.sender_id]
+                    : undefined;
+              const guestMessage = !message.sender_id && Boolean(message.guest_name);
+              const senderName = mine
+                ? sender?.display_name?.trim() || 'Ich'
+                : guestMessage
+                  ? `${message.guest_name?.trim()} (Gast)`
+                  : sender?.display_name?.trim() || 'Unbekanntes Mitglied';
 
               return (
                 <React.Fragment key={message.id}>

@@ -16,7 +16,8 @@ export interface UseMessagesResult {
 
 type RealtimeChannelHandle = ReturnType<NonNullable<typeof supabase>['channel']>;
 
-const MESSAGE_COLUMNS = 'id, conversation_id, sender_id, body, kind, created_at';
+const MESSAGE_COLUMNS =
+  'id, conversation_id, sender_id, guest_id, guest_name, body, kind, created_at';
 const MESSAGE_LIMIT = 300;
 const RESUME_LIMIT = 100;
 
@@ -106,7 +107,7 @@ export function useMessages(conversationId: string | null, enabled: boolean): Us
             const row = payload.new as MessageRow;
             if (!row || row.conversation_id !== conversationId) return;
             mergeMessages([row]);
-            void loadProfiles([row.sender_id]);
+            if (row.sender_id) void loadProfiles([row.sender_id]);
           }
         )
         .subscribe((status) => {
@@ -146,7 +147,7 @@ export function useMessages(conversationId: string | null, enabled: boolean): Us
         if (cancelled) return;
         setMessages(rows);
         setLoading(false);
-        void loadProfiles(rows.map((row) => row.sender_id));
+        void loadProfiles(rows.map((row) => row.sender_id).filter((id): id is string => Boolean(id)));
       } catch (err) {
         if (cancelled) return;
         setError(mapDataError(err, 'Nachrichten konnten nicht geladen werden.'));
@@ -164,7 +165,9 @@ export function useMessages(conversationId: string | null, enabled: boolean): Us
           const rows = await fetchLatest(RESUME_LIMIT);
           if (cancelled) return;
           mergeMessages(rows);
-          void loadProfiles(rows.map((row) => row.sender_id));
+          void loadProfiles(
+            rows.map((row) => row.sender_id).filter((id): id is string => Boolean(id))
+          );
           setError(null);
         } catch {
           // Vorhandene Nachrichten behalten; der Reconnect-Status bleibt sichtbar.

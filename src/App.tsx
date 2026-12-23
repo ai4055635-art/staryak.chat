@@ -8,6 +8,8 @@ import { ConfigMissingState, LoadingState } from './components/StateViews';
 import { WebAuthScreen } from './web/WebAuthScreen';
 import { WebApp } from './web/WebApp';
 import { MobileAndroidApp } from './mobile/MobileAndroidApp';
+import { GuestRoomApp } from './guest/GuestRoomApp';
+import { guestTokenForPath } from './lib/guest';
 
 class AppErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -45,10 +47,14 @@ class AppErrorBoundary extends React.Component<
 
 const RoutedApp: React.FC = () => {
   const { status } = useAuth();
+  const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
+  const guestToken = pathname ? guestTokenForPath(pathname) : null;
+  if (guestToken) {
+    return <GuestRoomApp token={guestToken} />;
+  }
+
   const mobilePlatform =
-    typeof window !== 'undefined'
-      ? mobilePlatformForPath(window.location.pathname)
-      : null;
+    typeof window !== 'undefined' ? mobilePlatformForPath(pathname) : null;
 
   if (mobilePlatform) {
     return <MobileAndroidApp platform={mobilePlatform} />;
