@@ -26,6 +26,7 @@ import {
   enablePush,
   getPushPermission,
   isPushEnabled,
+  isNativePushAvailable,
   isPushSupported,
   type PushPermissionState,
 } from '../lib/push';
@@ -71,6 +72,7 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
   const [modeOk, setModeOk] = useState(false);
   const [pushPermission, setPushPermission] = useState<PushPermissionState | 'loading'>('loading');
   const [pushEnabled, setPushEnabled] = useState(false);
+  const [nativePush, setNativePush] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushError, setPushError] = useState<string | null>(null);
   const [pushOk, setPushOk] = useState<string | null>(null);
@@ -113,6 +115,14 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
   useEffect(() => {
     let active = true;
     const load = async () => {
+      if (isNativePushAvailable()) {
+        if (active) {
+          setNativePush(true);
+          setPushPermission('granted');
+          setPushEnabled(true);
+        }
+        return;
+      }
       if (!isPushSupported()) {
         if (active) setPushPermission('unsupported');
         return;
@@ -649,12 +659,18 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
             geschlossen ist. Sie gelten nur für diesen Browser auf diesem Gerät.
           </p>
         </div>
-        {pushPermission === 'loading' ? (
+        {nativePush ? (
+          <Alert tone="success">
+            Push-Benachrichtigungen sind in dieser App aktiv und werden auch im Hintergrund
+            zugestellt.
+          </Alert>
+        ) : pushPermission === 'loading' ? (
           <p className="text-sm text-mist">Status wird geprüft…</p>
         ) : pushPermission === 'unsupported' ? (
           <Alert tone="warn">
             Dieser Browser oder diese App-Ansicht unterstützt keine Push-Benachrichtigungen. Nutze
-            dafür einen aktuellen Browser wie Chrome auf Android oder am Computer.
+            dafür einen aktuellen Browser wie Chrome auf Android oder am Computer. Auf dem iPhone
+            fügst du die Seite zuerst zum Home-Bildschirm hinzu, um Push zu erlauben.
           </Alert>
         ) : (
           <>

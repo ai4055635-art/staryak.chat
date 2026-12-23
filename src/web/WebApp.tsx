@@ -8,7 +8,8 @@ import { useAuth } from '../state/AuthContext';
 import { useChats } from '../hooks/useChats';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { OPERATOR_URL, SITE_URL } from '../lib/supabase';
-import { syncPushSubscription } from '../lib/push';
+import { promptPushAfterLogin, syncPushSubscription } from '../lib/push';
+import { onAppResume } from '../lib/appResume';
 import {
   claimPendingGuestRoom,
   clearPendingClaim,
@@ -78,7 +79,10 @@ export const WebApp: React.FC = () => {
 
   useEffect(() => {
     if (!user) return;
-    void syncPushSubscription();
+    void promptPushAfterLogin();
+    return onAppResume(() => {
+      void syncPushSubscription();
+    });
   }, [user]);
 
   // Aktive Support-Sitzung des Mitarbeiters als Banner anzeigen.

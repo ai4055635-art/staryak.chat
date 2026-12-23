@@ -13,6 +13,7 @@ import {
 import { useAuth } from '../state/AuthContext';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { OPERATOR_URL, SITE_URL, supabase } from '../lib/supabase';
+import { promptPushAfterLogin } from '../lib/push';
 import { Logo } from '../components/Logo';
 import { QrLoginPanel } from '../components/QrLoginPanel';
 import { Alert, ConfigMissingState, ConnectionBanner } from '../components/StateViews';
@@ -77,6 +78,7 @@ export const WebAuthScreen: React.FC = () => {
     setInfo(null);
     try {
       await signIn(loginUsername, password);
+      void promptPushAfterLogin();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Anmeldung fehlgeschlagen.');
     } finally {
@@ -125,6 +127,8 @@ export const WebAuthScreen: React.FC = () => {
         setInfo('Konto erstellt. Du kannst dich jetzt anmelden.');
         setTab('login');
         setPassword('');
+      } else {
+        void promptPushAfterLogin();
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Registrierung fehlgeschlagen.');

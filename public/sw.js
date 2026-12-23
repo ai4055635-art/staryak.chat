@@ -10,6 +10,42 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+// Browser hat die Push-Anmeldung erneuert: neu abonnieren und die App informieren.
+self.addEventListener('pushsubscriptionchange', (event) => {
+  const VAPID_PUBLIC_KEY =
+    'BFuGsYCrk58htrAOKGOlVxphcJFqAUYCSpsqj30zCRyePXfdvixwz5_az7IUuiIyboQnaemriIYZJb8OiUriztI';
+  const oldEndpoint = event.oldSubscription ? event.oldSubscription.endpoint : '';
+  event.waitUntil(
+    (async () => {
+      let subscription = event.newSubscription || null;
+      if (!subscription && self.registration && self.registration.pushManager) {
+        try {
+          const padding = '='.repeat((4 - (VAPID_PUBLIC_KEY.length % 4)) % 4);
+          const base64 = (VAPID_PUBLIC_KEY + padding).replace(/-/g, '+').replace(/_/g, '/');
+          const raw = atob(base64);
+          const key = new Uint8Array(raw.length);
+          for (let i = 0; i < raw.length; i += 1) key[i] = raw.charCodeAt(i);
+          subscription = await self.registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: key,
+          });
+        } catch (err) {
+          subscription = null;
+        }
+      }
+      if (!subscription) return;
+      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of clients) {
+        client.postMessage({
+          type: 'push-subscription-changed',
+          oldEndpoint,
+          subscription: subscription.toJSON(),
+        });
+      }
+    })()
+  );
+});
+
 self.addEventListener('push', (event) => {
   let data = {};
   try {

@@ -3,7 +3,8 @@ import { MessageCircle, UserRound, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../state/AuthContext';
 import { useChats } from '../hooks/useChats';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
-import { syncPushSubscription } from '../lib/push';
+import { promptPushAfterLogin, syncPushSubscription } from '../lib/push';
+import { onAppResume } from '../lib/appResume';
 import {
   claimPendingGuestRoom,
   clearPendingClaim,
@@ -84,7 +85,10 @@ export const MobileAndroidApp: React.FC<MobileAndroidAppProps> = ({ platform = '
 
   useEffect(() => {
     if (!authenticated || !user) return;
-    void syncPushSubscription();
+    void promptPushAfterLogin();
+    return onAppResume(() => {
+      void syncPushSubscription();
+    });
   }, [authenticated, user]);
 
   // Nach Registrierung/Anmeldung den Gast-Raum übernehmen und öffnen.

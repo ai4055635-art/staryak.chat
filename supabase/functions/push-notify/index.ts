@@ -192,10 +192,48 @@ Deno.serve(async (req: Request) => {
     }
   }
 
+  // Native App (Android/iOS über Median + OneSignal): optional, falls Secrets gesetzt sind.
+  const oneSignalAppId = (Deno.env.get('ONESIGNAL_APP_ID') || '').trim();
+  const oneSignalApiKey = (Deno.env.get('ONESIGNAL_API_KEY') || '').trim();
+  let nativeSent = 0;
+  if (oneSignalAppId && oneSignalApiKey) {
+    try {
+      const siteUrl = (Deno.env.get('SITE_URL') || 'https://www.staryak.chat').replace(/\/+$/, '');
+      const deepLink = `${siteUrl}${notification.url}`;
+      const res = await fetch('https://api.onesignal.com/notifications', {
+        method: 'POST',
+        headers: {
+          Authorization: `Key ${oneSignalApiKey}`,
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          app_id: oneSignalAppId,
+          target_channel: 'push',
+          include_aliases: { external_id: userIds },
+          headings: { en: notification.title },
+          contents: { en: notification.body },
+          url: deepLink,
+          data: {
+            targetUrl: deepLink,
+            url: notification.url,
+            chatId: notification.chatId,
+            type,
+          },
+        }),
+      });
+      const result = (await res.json().catch(() => ({}))) as { id?: string };
+      if (res.ok && result.id) nativeSent = 1;
+    } catch {
+      // Web-Push bleibt unabhängig davon verfügbar.
+    }
+  }
+
   return json(200, {
     sent,
     failed,
     removed: goneIds.length,
     total: subscriptions.length,
+    nativeSent,
   });
 });

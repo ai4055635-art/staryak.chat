@@ -10,6 +10,7 @@ import {
 import { useAuth } from '../state/AuthContext';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { OPERATOR_URL, SITE_URL, supabase } from '../lib/supabase';
+import { promptPushAfterLogin } from '../lib/push';
 import { mapAuthError, mapDataError } from '../lib/errors';
 import { decryptSessionTokens, parseQrLoginContent } from '../lib/qrCrypto';
 import { QrScanner, type QrScanResult } from '../components/QrScanner';
@@ -67,6 +68,7 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
           message: mapDataError(sessionError, 'Anmeldung über QR-Code fehlgeschlagen.'),
         };
       }
+      void promptPushAfterLogin();
       return { ok: true, message: 'Erfolgreich angemeldet. Du wirst weitergeleitet…' };
     } catch (err) {
       if (err instanceof Error && err.message === 'invalid_payload') {
@@ -146,6 +148,7 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
     try {
       if (mode === 'login') {
         await signIn(username, password);
+        void promptPushAfterLogin();
       } else {
         if (supabase) {
           const { data: available, error: checkError } = await supabase.rpc(
@@ -160,6 +163,8 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
           setInfo('Konto erstellt. Du kannst dich jetzt anmelden.');
           setMode('login');
           setPassword('');
+        } else {
+          void promptPushAfterLogin();
         }
       }
     } catch (err) {
