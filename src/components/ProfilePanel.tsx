@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Bell,
   BellOff,
+  KeyRound,
   Loader2,
   LogOut,
   QrCode,
@@ -43,6 +44,7 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
     updateProfile,
     updateUsername,
     setAccountMode,
+    setRecoveryCode,
     refreshProfile,
     signOut,
   } = useAuth();
@@ -66,6 +68,10 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
   const [pushBusy, setPushBusy] = useState(false);
   const [pushError, setPushError] = useState<string | null>(null);
   const [pushOk, setPushOk] = useState<string | null>(null);
+  const [recoveryCode, setRecoveryCodeInput] = useState('');
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [recoveryOk, setRecoveryOk] = useState(false);
 
   useEffect(() => {
     if (!profile) return;
@@ -199,6 +205,30 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
       );
     } finally {
       setModeSaving(false);
+    }
+  };
+
+  const handleSaveRecoveryCode = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const clean = recoveryCode.trim().toUpperCase();
+    if (clean.length < 8 || clean.length > 32) {
+      setRecoveryError('Der Wiederherstellungscode muss 8 bis 32 Zeichen haben.');
+      setRecoveryOk(false);
+      return;
+    }
+    setRecoveryBusy(true);
+    setRecoveryError(null);
+    setRecoveryOk(false);
+    try {
+      await setRecoveryCode(clean);
+      setRecoveryCodeInput('');
+      setRecoveryOk(true);
+    } catch (err) {
+      setRecoveryError(
+        err instanceof Error ? err.message : 'Wiederherstellungscode konnte nicht gespeichert werden.'
+      );
+    } finally {
+      setRecoveryBusy(false);
     }
   };
 
@@ -399,6 +429,55 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
                 <Save className="h-4 w-4" />
               )}
               Profil speichern
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section className="sse-card flex flex-col gap-3 p-5">
+        <div>
+          <h3 className="text-base font-extrabold text-snow">Wiederherstellungscode</h3>
+          <p className="mt-1 text-sm leading-relaxed text-mist">
+            Mit Benutzername und diesem Code kannst du dein Passwort ohne E-Mail zurücksetzen.
+            Du kannst ihn hier setzen oder jederzeit ändern.
+          </p>
+        </div>
+        <form onSubmit={(event) => void handleSaveRecoveryCode(event)} className="flex flex-col gap-3">
+          <div>
+            <label className="sse-input-label" htmlFor="profile-recovery-code">
+              Neuer Wiederherstellungscode
+            </label>
+            <input
+              id="profile-recovery-code"
+              autoComplete="off"
+              autoCapitalize="characters"
+              value={recoveryCode}
+              onChange={(event) => setRecoveryCodeInput(event.target.value.toUpperCase())}
+              className="sse-input"
+              placeholder="8 bis 32 Zeichen"
+              minLength={8}
+              maxLength={32}
+              disabled={recoveryBusy}
+              required
+            />
+            <p className="mt-1 text-xs text-mist">
+              Merke dir den Code gut. Er wird verschlüsselt gespeichert und nicht angezeigt.
+            </p>
+          </div>
+          {recoveryError ? <Alert tone="error">{recoveryError}</Alert> : null}
+          {recoveryOk ? <Alert tone="success">Wiederherstellungscode gespeichert.</Alert> : null}
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={recoveryBusy || !user}
+              className="sse-btn-primary sy-tap"
+            >
+              {recoveryBusy ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <KeyRound className="h-4 w-4" />
+              )}
+              Code speichern
             </button>
           </div>
         </form>

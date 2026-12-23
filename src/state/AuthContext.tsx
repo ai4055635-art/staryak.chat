@@ -58,6 +58,7 @@ interface AuthContextValue {
     code: string,
     newPassword: string
   ) => Promise<void>;
+  setRecoveryCode: (code: string) => Promise<void>;
   resendConfirmation: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
   updateProfile: (patch: ProfilePatch) => Promise<void>;
@@ -284,6 +285,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     []
   );
 
+  const setRecoveryCode = useCallback(async (code: string) => {
+    if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
+    const clean = code.trim().toUpperCase();
+    if (clean.length < 8 || clean.length > 32) {
+      throw new Error('Der Wiederherstellungscode muss 8 bis 32 Zeichen haben.');
+    }
+    const { data, error } = await supabase.rpc('sy_set_recovery_code', { p_code: clean });
+    if (error) {
+      throw new Error(mapDataError(error, 'Wiederherstellungscode konnte nicht gespeichert werden.'));
+    }
+    if (data !== true) {
+      throw new Error('Wiederherstellungscode konnte nicht gespeichert werden.');
+    }
+  }, []);
+
   const resetPasswordWithCode = useCallback(
     async (username: string, code: string, newPassword: string) => {
       if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
@@ -420,6 +436,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       signIn,
       signUp,
       resetPasswordWithCode,
+      setRecoveryCode,
       resendConfirmation,
       signOut,
       updateProfile,
@@ -437,6 +454,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       signIn,
       signUp,
       resetPasswordWithCode,
+      setRecoveryCode,
       resendConfirmation,
       signOut,
       updateProfile,
