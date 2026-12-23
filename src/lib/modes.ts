@@ -1,4 +1,4 @@
-export type AccountMode = 'combo' | 'gaming_hub' | 'personal';
+export type AccountMode = 'combo' | 'gaming_hub';
 export interface AccountModeOption {
   id: AccountMode;
   title: string;
@@ -17,20 +17,10 @@ export const ACCOUNT_MODE_OPTIONS: AccountModeOption[] = [
       'Nachrichten in Echtzeit über Supabase',
     ],
   },
-  {
-    id: 'personal',
-    title: 'Nur Personal',
-    description: 'Nur private Direktchats und private Gruppen über @benutzername.',
-    features: [
-      'Private Direktchats',
-      'Private Gruppen',
-      'Volle Kontrolle über deine privaten Chats',
-    ],
-  },
 ];
 
 export function isAccountMode(value: unknown): value is AccountMode {
-  return value === 'combo' || value === 'gaming_hub' || value === 'personal';
+  return value === 'combo' || value === 'gaming_hub';
 }
 
 export function accountModeLabel(mode: AccountMode | null): string {

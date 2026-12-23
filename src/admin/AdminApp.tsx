@@ -29,8 +29,7 @@ function formatDateTime(value: string | null | undefined): string {
 }
 
 function accountModeText(mode: string | null): string {
-  if (mode === 'personal') return 'Nur Personal';
-  if (mode === 'combo' || mode === 'gaming_hub') return 'StarYak Chat';
+  if (mode === 'combo' || mode === 'gaming_hub' || mode === 'personal') return 'StarYak Chat';
   return '–';
 }
 

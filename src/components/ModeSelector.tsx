@@ -11,7 +11,6 @@ interface ModeSelectorProps {
 const ICONS: Record<AccountMode, React.ComponentType<{ className?: string }>> = {
   combo: MessagesSquare,
   gaming_hub: MessagesSquare,
-  personal: Lock,
 };
 
 export const ModeSelector: React.FC<ModeSelectorProps> = ({ value, onSelect, disabled }) => {
