@@ -20,7 +20,7 @@ import { Alert, ConfigMissingState, ConnectionBanner } from '../components/State
 type AuthTab = 'login' | 'register' | 'qr';
 
 export const WebAuthScreen: React.FC = () => {
-  const { status, signIn, signUp, requestPasswordReset } = useAuth();
+  const { status, signIn, signUp, requestPasswordReset, resetPasswordWithCode } = useAuth();
   const online = useNetworkStatus();
 
   const [tab, setTab] = useState<AuthTab>(() => {
@@ -38,6 +38,10 @@ export const WebAuthScreen: React.FC = () => {
   });
   const [username, setUsername] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [recoveryCode, setRecoveryCode] = useState('');
+  const [resetUsername, setResetUsername] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -97,6 +101,11 @@ export const WebAuthScreen: React.FC = () => {
       );
       return;
     }
+    const cleanRecoveryCode = recoveryCode.trim().toUpperCase();
+    if (cleanRecoveryCode.length < 8 || cleanRecoveryCode.length > 32) {
+      setError('Der Wiederherstellungscode muss 8 bis 32 Zeichen haben.');
+      return;
+    }
     setBusy(true);
     setError(null);
     setInfo(null);
@@ -111,7 +120,7 @@ export const WebAuthScreen: React.FC = () => {
           throw new Error('Dieser Benutzername ist bereits vergeben.');
         }
       }
-      const result = await signUp('', password, displayName, cleanUsername);
+      const result = await signUp('', password, displayName, cleanUsername, cleanRecoveryCode);
       if (result.needsEmailConfirmation) {
         setInfo('Konto erstellt. Du kannst dich jetzt anmelden.');
         setTab('login');
@@ -140,6 +149,35 @@ export const WebAuthScreen: React.FC = () => {
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Link konnte nicht gesendet werden.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCodeReset = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!resetUsername.trim() || !resetCode.trim() || !resetNewPassword) {
+      setError('Bitte gib Benutzername, Wiederherstellungscode und neues Passwort ein.');
+      return;
+    }
+    if (resetNewPassword.length < 6) {
+      setError('Das Passwort muss mindestens 6 Zeichen lang sein.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setInfo(null);
+    try {
+      await resetPasswordWithCode(resetUsername, resetCode, resetNewPassword);
+      setTab('login');
+      setResetMode(false);
+      setPassword('');
+      setResetUsername('');
+      setResetCode('');
+      setResetNewPassword('');
+      setInfo('Passwort wurde geändert. Du kannst dich jetzt mit dem neuen Passwort anmelden.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Passwort konnte nicht zurückgesetzt werden.');
     } finally {
       setBusy(false);
     }
@@ -270,6 +308,75 @@ export const WebAuthScreen: React.FC = () => {
                   )}
                   Reset-Link senden
                 </button>
+                <div className="my-1 flex items-center gap-3">
+                  <span className="h-px flex-1 bg-line" />
+                  <span className="text-[11px] font-semibold text-mist">oder ohne E-Mail</span>
+                  <span className="h-px flex-1 bg-line" />
+                </div>
+                <form onSubmit={handleCodeReset} className="flex flex-col gap-3">
+                  <div>
+                    <label className="sse-input-label" htmlFor="reset-username">
+                      Benutzername
+                    </label>
+                    <input
+                      id="reset-username"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      value={resetUsername}
+                      onChange={(event) => setResetUsername(event.target.value)}
+                      className="sse-input"
+                      placeholder="benutzername"
+                      disabled={busy}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="sse-input-label" htmlFor="reset-code">
+                      Wiederherstellungscode
+                    </label>
+                    <input
+                      id="reset-code"
+                      autoComplete="off"
+                      autoCapitalize="characters"
+                      value={resetCode}
+                      onChange={(event) => setResetCode(event.target.value.toUpperCase())}
+                      className="sse-input"
+                      placeholder="Dein Wiederherstellungscode"
+                      maxLength={32}
+                      disabled={busy}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="sse-input-label" htmlFor="reset-new-password">
+                      Neues Passwort
+                    </label>
+                    <input
+                      id="reset-new-password"
+                      type="password"
+                      autoComplete="new-password"
+                      value={resetNewPassword}
+                      onChange={(event) => setResetNewPassword(event.target.value)}
+                      className="sse-input"
+                      placeholder="Mindestens 6 Zeichen"
+                      minLength={6}
+                      disabled={busy}
+                      required
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={busy || !online}
+                    className="sse-btn-secondary sy-tap min-h-[52px] w-full text-base"
+                  >
+                    {busy ? (
+                      <Loader2 className="h-5 w-5 animate-spin" />
+                    ) : (
+                      <KeyRound className="h-5 w-5" />
+                    )}
+                    Passwort zurücksetzen
+                  </button>
+                </form>
                 <button
                   type="button"
                   onClick={() => {
@@ -433,6 +540,27 @@ export const WebAuthScreen: React.FC = () => {
                     )}
                   </button>
                 </div>
+              </div>
+              <div>
+                <label className="sse-input-label" htmlFor="register-recovery-code">
+                  Wiederherstellungscode
+                </label>
+                <input
+                  id="register-recovery-code"
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  value={recoveryCode}
+                  onChange={(event) => setRecoveryCode(event.target.value.toUpperCase())}
+                  className="sse-input"
+                  placeholder="Mindestens 8 Zeichen"
+                  minLength={8}
+                  maxLength={32}
+                  disabled={busy}
+                  required
+                />
+                <p className="mt-1 text-xs text-mist">
+                  Merke dir diesen Code gut. Damit kannst du dein Passwort ohne E-Mail zurücksetzen.
+                </p>
               </div>
               <p className="text-xs leading-relaxed text-mist">
                 Danach bist du direkt angemeldet und meldest dich künftig mit Benutzername und

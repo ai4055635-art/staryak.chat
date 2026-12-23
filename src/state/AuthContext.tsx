@@ -46,7 +46,18 @@ interface AuthContextValue {
   profileLoading: boolean;
   profileError: string | null;
   signIn: (email: string, password: string) => Promise<void>;
-  signUp: (email: string, password: string, displayName: string, username: string) => Promise<SignUpResult>;
+  signUp: (
+    email: string,
+    password: string,
+    displayName: string,
+    username: string,
+    recoveryCode: string
+  ) => Promise<SignUpResult>;
+  resetPasswordWithCode: (
+    username: string,
+    code: string,
+    newPassword: string
+  ) => Promise<void>;
   resendConfirmation: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
   updateProfile: (patch: ProfilePatch) => Promise<void>;
@@ -228,15 +239,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       email: string,
       password: string,
       displayName: string,
-      username: string
+      username: string,
+      recoveryCode: string
     ): Promise<SignUpResult> => {
       if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
       const cleanName = displayName.trim().slice(0, 60);
       const cleanUsername = username.trim().toLowerCase();
+      const cleanRecoveryCode = recoveryCode.trim().toUpperCase();
       if (!USERNAME_PATTERN.test(cleanUsername)) {
         throw new Error(
           'Der Benutzername muss 3 bis 20 Zeichen haben und darf nur Kleinbuchstaben, Zahlen und _ enthalten.'
         );
+      }
+      if (cleanRecoveryCode.length < 8 || cleanRecoveryCode.length > 32) {
+        throw new Error('Der Wiederherstellungscode muss 8 bis 32 Zeichen haben.');
       }
       // Ohne E-Mail: interne Adresse aus dem eindeutigen Benutzernamen.
       const cleanEmail = email.trim().toLowerCase();
@@ -251,11 +267,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
       if (error) throw new Error(mapAuthError(error));
       if (data.session) {
+        const { error: codeError } = await supabase.rpc('sy_set_recovery_code', {
+          p_code: cleanRecoveryCode,
+        });
+        if (codeError) {
+          throw new Error(
+            mapDataError(codeError, 'Wiederherstellungscode konnte nicht gespeichert werden.')
+          );
+        }
         setSession(data.session);
         setAuthReady(true);
         return { needsEmailConfirmation: false };
       }
       return { needsEmailConfirmation: true };
+    },
+    []
+  );
+
+  const resetPasswordWithCode = useCallback(
+    async (username: string, code: string, newPassword: string) => {
+      if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
+      const { data, error } = await supabase.rpc('sy_reset_password_with_code', {
+        p_username: username.trim().toLowerCase().replace(/^@+/, ''),
+        p_code: code.trim().toUpperCase(),
+        p_new_password: newPassword,
+      });
+      if (error) throw new Error(mapDataError(error, 'Passwort konnte nicht zurückgesetzt werden.'));
+      if (data !== true) throw new Error('Passwort konnte nicht zurückgesetzt werden.');
     },
     []
   );
@@ -381,6 +419,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       profileError,
       signIn,
       signUp,
+      resetPasswordWithCode,
       resendConfirmation,
       signOut,
       updateProfile,
@@ -397,6 +436,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       profileError,
       signIn,
       signUp,
+      resetPasswordWithCode,
       resendConfirmation,
       signOut,
       updateProfile,

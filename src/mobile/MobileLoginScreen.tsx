@@ -27,6 +27,7 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
+  const [recoveryCode, setRecoveryCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -133,6 +134,11 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
       );
       return;
     }
+    const cleanRecoveryCode = recoveryCode.trim().toUpperCase();
+    if (mode === 'register' && (cleanRecoveryCode.length < 8 || cleanRecoveryCode.length > 32)) {
+      setError('Der Wiederherstellungscode muss 8 bis 32 Zeichen haben.');
+      return;
+    }
     setBusy(true);
     setError(null);
     setInfo(null);
@@ -149,7 +155,7 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
           if (checkError) throw new Error('Benutzername konnte nicht geprüft werden.');
           if (available !== true) throw new Error('Dieser Benutzername ist bereits vergeben.');
         }
-        const result = await signUp('', password, displayName, cleanUsername);
+        const result = await signUp('', password, displayName, cleanUsername, cleanRecoveryCode);
         if (result.needsEmailConfirmation) {
           setInfo('Konto erstellt. Du kannst dich jetzt anmelden.');
           setMode('login');
@@ -318,9 +324,33 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
                 </div>
               </div>
               {mode === 'register' ? (
-                <p className="text-xs leading-relaxed text-mist">
-                  Mindestens 6 Zeichen. Danach bist du direkt angemeldet.
-                </p>
+                <>
+                  <div>
+                    <label className="sse-input-label" htmlFor="mobile-recovery-code">
+                      Wiederherstellungscode
+                    </label>
+                    <input
+                      id="mobile-recovery-code"
+                      autoComplete="off"
+                      autoCapitalize="characters"
+                      value={recoveryCode}
+                      onChange={(event) => setRecoveryCode(event.target.value.toUpperCase())}
+                      className="sse-input"
+                      placeholder="Mindestens 8 Zeichen"
+                      minLength={8}
+                      maxLength={32}
+                      disabled={busy}
+                      required
+                    />
+                    <p className="mt-1 text-xs text-mist">
+                      Merke dir diesen Code gut. Damit kannst du dein Passwort ohne E-Mail
+                      zurücksetzen (in der Web-Ansicht).
+                    </p>
+                  </div>
+                  <p className="text-xs leading-relaxed text-mist">
+                    Mindestens 6 Zeichen. Danach bist du direkt angemeldet.
+                  </p>
+                </>
               ) : null}
               <button
                 type="submit"
