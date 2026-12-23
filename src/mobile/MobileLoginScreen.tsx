@@ -114,7 +114,12 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!email.trim() || !password) {
+    if (mode === 'login') {
+      if (!username.trim() || !password) {
+        setError('Bitte gib Benutzername und Passwort ein.');
+        return;
+      }
+    } else if (!email.trim() || !password) {
       setError('Bitte gib E-Mail-Adresse und Passwort ein.');
       return;
     }
@@ -135,7 +140,7 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
     setQrStatus(null);
     try {
       if (mode === 'login') {
-        await signIn(email, password);
+        await signIn(username, password);
       } else {
         if (supabase) {
           const { data: available, error: checkError } = await supabase.rpc(
@@ -291,23 +296,42 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
                   </div>
                 </>
               ) : null}
-              <div>
-                <label className="sse-input-label" htmlFor="mobile-email">
-                  E-Mail-Adresse
-                </label>
-                <input
-                  id="mobile-email"
-                  type="email"
-                  autoComplete="email"
-                  inputMode="email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  className="sse-input"
-                  placeholder="name@domain.de"
-                  disabled={busy}
-                  required
-                />
-              </div>
+              {mode === 'register' ? (
+                <div>
+                  <label className="sse-input-label" htmlFor="mobile-email">
+                    E-Mail-Adresse
+                  </label>
+                  <input
+                    id="mobile-email"
+                    type="email"
+                    autoComplete="email"
+                    inputMode="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    className="sse-input"
+                    placeholder="name@domain.de"
+                    disabled={busy}
+                    required
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className="sse-input-label" htmlFor="mobile-login-username">
+                    Benutzername
+                  </label>
+                  <input
+                    id="mobile-login-username"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    value={username}
+                    onChange={(event) => setUsername(event.target.value)}
+                    className="sse-input"
+                    placeholder="benutzername"
+                    disabled={busy}
+                    required
+                  />
+                </div>
+              )}
               <div>
                 <label className="sse-input-label" htmlFor="mobile-password">
                   Passwort
@@ -355,7 +379,7 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
                 )}
                 {mode === 'login' ? 'Anmelden' : 'Konto erstellen'}
               </button>
-              {mode === 'login' ? (
+              {mode === 'register' ? (
                 <button
                   type="button"
                   onClick={() => void handleResend()}

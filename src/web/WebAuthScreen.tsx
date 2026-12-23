@@ -29,6 +29,7 @@ export const WebAuthScreen: React.FC = () => {
     return params.get('register') === '1' ? 'register' : 'login';
   });
   const [email, setEmail] = useState('');
+  const [loginUsername, setLoginUsername] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState(() => {
     if (typeof window === 'undefined') return '';
@@ -63,15 +64,15 @@ export const WebAuthScreen: React.FC = () => {
 
   const handleLogin = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!email.trim() || !password) {
-      setError('Bitte gib E-Mail-Adresse und Passwort ein.');
+    if (!loginUsername.trim() || !password) {
+      setError('Bitte gib Benutzername und Passwort ein.');
       return;
     }
     setBusy(true);
     setError(null);
     setInfo(null);
     try {
-      await signIn(email, password);
+      await signIn(loginUsername, password);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Anmeldung fehlgeschlagen.');
     } finally {
@@ -306,18 +307,17 @@ export const WebAuthScreen: React.FC = () => {
             ) : (
               <form onSubmit={handleLogin} className="flex flex-col gap-3">
                 <div>
-                  <label className="sse-input-label" htmlFor="login-email">
-                    E-Mail-Adresse
+                  <label className="sse-input-label" htmlFor="login-username">
+                    Benutzername
                   </label>
                   <input
-                    id="login-email"
-                    type="email"
-                    autoComplete="email"
-                    inputMode="email"
-                    value={email}
-                    onChange={(event) => setEmail(event.target.value)}
+                    id="login-username"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    value={loginUsername}
+                    onChange={(event) => setLoginUsername(event.target.value)}
                     className="sse-input"
-                    placeholder="name@domain.de"
+                    placeholder="benutzername"
                     disabled={busy}
                     required
                   />
@@ -376,14 +376,6 @@ export const WebAuthScreen: React.FC = () => {
                     <LogIn className="h-5 w-5" />
                   )}
                   Anmelden
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleResend()}
-                  disabled={busy || !online}
-                  className="sse-btn-ghost sy-tap w-full text-sm"
-                >
-                  Bestätigungs-E-Mail erneut senden
                 </button>
               </form>
             )
@@ -496,6 +488,14 @@ export const WebAuthScreen: React.FC = () => {
                   <UserPlus className="h-5 w-5" />
                 )}
                 Konto erstellen
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleResend()}
+                disabled={busy || !online}
+                className="sse-btn-ghost sy-tap w-full text-sm"
+              >
+                Bestätigungs-E-Mail erneut senden
               </button>
             </form>
           ) : null}

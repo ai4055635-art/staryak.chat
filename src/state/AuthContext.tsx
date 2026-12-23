@@ -198,10 +198,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   }, []);
 
-  const signIn = useCallback(async (email: string, password: string) => {
+  const signIn = useCallback(async (identifier: string, password: string) => {
     if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
+    const clean = identifier.trim().toLowerCase();
+    let email = clean;
+    if (!clean.includes('@')) {
+      const { data, error: lookupError } = await supabase.rpc('sy_login_username', {
+        p_username: clean.replace(/^@+/, ''),
+        p_password: password,
+      });
+      if (lookupError) throw new Error(mapDataError(lookupError, 'Anmeldung fehlgeschlagen.'));
+      const resolved = typeof data === 'string' ? data.trim() : '';
+      if (!resolved) {
+        throw new Error('Benutzername oder Passwort ist falsch.');
+      }
+      email = resolved.toLowerCase();
+    }
     const { data, error } = await supabase.auth.signInWithPassword({
-      email: email.trim().toLowerCase(),
+      email,
       password,
     });
     if (error) throw new Error(mapAuthError(error));
