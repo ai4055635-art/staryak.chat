@@ -278,6 +278,7 @@ export const WebAuthScreen: React.FC = () => {
 
           {tab === 'login' ? (
             resetMode ? (
+              <div className="flex flex-col gap-3">
               <form onSubmit={handleReset} className="flex flex-col gap-3">
                 <div>
                   <label className="sse-input-label" htmlFor="reset-email">
@@ -308,6 +309,7 @@ export const WebAuthScreen: React.FC = () => {
                   )}
                   Reset-Link senden
                 </button>
+              </form>
                 <div className="my-1 flex items-center gap-3">
                   <span className="h-px flex-1 bg-line" />
                   <span className="text-[11px] font-semibold text-mist">oder ohne E-Mail</span>
@@ -388,7 +390,7 @@ export const WebAuthScreen: React.FC = () => {
                 >
                   Zurück zur Anmeldung
                 </button>
-              </form>
+              </div>
             ) : (
               <form onSubmit={handleLogin} className="flex flex-col gap-3">
                 <div>
