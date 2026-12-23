@@ -238,8 +238,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           'Der Benutzername muss 3 bis 20 Zeichen haben und darf nur Kleinbuchstaben, Zahlen und _ enthalten.'
         );
       }
+      // Ohne E-Mail: interne Adresse aus dem eindeutigen Benutzernamen.
+      const cleanEmail = email.trim().toLowerCase();
+      const signupEmail = cleanEmail || `${cleanUsername}@users.staryak.chat`;
       const { data, error } = await supabase.auth.signUp({
-        email: email.trim().toLowerCase(),
+        email: signupEmail,
         password,
         options: {
           data: { display_name: cleanName, username: cleanUsername },

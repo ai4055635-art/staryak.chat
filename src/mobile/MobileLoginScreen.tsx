@@ -20,11 +20,10 @@ interface MobileLoginScreenProps {
 }
 
 export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform = 'android' }) => {
-  const { signIn, signUp, resendConfirmation } = useAuth();
+  const { signIn, signUp } = useAuth();
   const online = useNetworkStatus();
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
@@ -119,8 +118,8 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
         setError('Bitte gib Benutzername und Passwort ein.');
         return;
       }
-    } else if (!email.trim() || !password) {
-      setError('Bitte gib E-Mail-Adresse und Passwort ein.');
+    } else if (!password) {
+      setError('Bitte gib ein Passwort ein.');
       return;
     }
     if (mode === 'register' && password.length < 6) {
@@ -150,38 +149,15 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
           if (checkError) throw new Error('Benutzername konnte nicht geprüft werden.');
           if (available !== true) throw new Error('Dieser Benutzername ist bereits vergeben.');
         }
-        const result = await signUp(email, password, displayName, cleanUsername);
+        const result = await signUp('', password, displayName, cleanUsername);
         if (result.needsEmailConfirmation) {
-          setInfo(
-            `Konto erstellt. Wir haben dir eine Bestätigungs-E-Mail an ${email.trim()} gesendet. Bitte bestätige deine Adresse und melde dich danach an.`
-          );
+          setInfo('Konto erstellt. Du kannst dich jetzt anmelden.');
           setMode('login');
           setPassword('');
         }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : mapAuthError(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleResend = async () => {
-    if (!email.trim()) {
-      setError('Bitte gib zuerst deine E-Mail-Adresse ein.');
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    setInfo(null);
-    setQrStatus(null);
-    try {
-      await resendConfirmation(email);
-      setInfo(
-        `Wir haben dir eine neue Bestätigungs-E-Mail an ${email.trim()} gesendet. Bitte prüfe auch deinen Spam-Ordner.`
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'E-Mail konnte nicht gesendet werden.');
     } finally {
       setBusy(false);
     }
@@ -296,25 +272,7 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
                   </div>
                 </>
               ) : null}
-              {mode === 'register' ? (
-                <div>
-                  <label className="sse-input-label" htmlFor="mobile-email">
-                    E-Mail-Adresse
-                  </label>
-                  <input
-                    id="mobile-email"
-                    type="email"
-                    autoComplete="email"
-                    inputMode="email"
-                    value={email}
-                    onChange={(event) => setEmail(event.target.value)}
-                    className="sse-input"
-                    placeholder="name@domain.de"
-                    disabled={busy}
-                    required
-                  />
-                </div>
-              ) : (
+              {mode === 'login' ? (
                 <div>
                   <label className="sse-input-label" htmlFor="mobile-login-username">
                     Benutzername
@@ -331,7 +289,7 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
                     required
                   />
                 </div>
-              )}
+              ) : null}
               <div>
                 <label className="sse-input-label" htmlFor="mobile-password">
                   Passwort
@@ -361,8 +319,7 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
               </div>
               {mode === 'register' ? (
                 <p className="text-xs leading-relaxed text-mist">
-                  Mindestens 6 Zeichen. Nach der Registrierung senden wir dir eine
-                  Bestätigungs-E-Mail.
+                  Mindestens 6 Zeichen. Danach bist du direkt angemeldet.
                 </p>
               ) : null}
               <button
@@ -379,16 +336,7 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
                 )}
                 {mode === 'login' ? 'Anmelden' : 'Konto erstellen'}
               </button>
-              {mode === 'register' ? (
-                <button
-                  type="button"
-                  onClick={() => void handleResend()}
-                  disabled={busy || !online}
-                  className="sse-btn-ghost sy-tap w-full text-sm"
-                >
-                  Bestätigungs-E-Mail erneut senden
-                </button>
-              ) : null}
+
             </form>
 
             <p className="text-center text-xs leading-relaxed text-mist">

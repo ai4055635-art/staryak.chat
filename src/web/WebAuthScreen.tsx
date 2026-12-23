@@ -20,7 +20,7 @@ import { Alert, ConfigMissingState, ConnectionBanner } from '../components/State
 type AuthTab = 'login' | 'register' | 'qr';
 
 export const WebAuthScreen: React.FC = () => {
-  const { status, signIn, signUp, resendConfirmation, requestPasswordReset } = useAuth();
+  const { status, signIn, signUp, requestPasswordReset } = useAuth();
   const online = useNetworkStatus();
 
   const [tab, setTab] = useState<AuthTab>(() => {
@@ -82,8 +82,8 @@ export const WebAuthScreen: React.FC = () => {
 
   const handleRegister = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!email.trim() || !password) {
-      setError('Bitte gib E-Mail-Adresse und Passwort ein.');
+    if (!password) {
+      setError('Bitte gib ein Passwort ein.');
       return;
     }
     if (password.length < 6) {
@@ -111,36 +111,14 @@ export const WebAuthScreen: React.FC = () => {
           throw new Error('Dieser Benutzername ist bereits vergeben.');
         }
       }
-      const result = await signUp(email, password, displayName, cleanUsername);
+      const result = await signUp('', password, displayName, cleanUsername);
       if (result.needsEmailConfirmation) {
-        setInfo(
-          `Konto erstellt. Wir haben dir eine Bestätigungs-E-Mail an ${email.trim()} gesendet. Bitte bestätige deine Adresse und melde dich danach an.`
-        );
+        setInfo('Konto erstellt. Du kannst dich jetzt anmelden.');
         setTab('login');
         setPassword('');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Registrierung fehlgeschlagen.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleResend = async () => {
-    if (!email.trim()) {
-      setError('Bitte gib zuerst deine E-Mail-Adresse ein.');
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    setInfo(null);
-    try {
-      await resendConfirmation(email);
-      setInfo(
-        `Wir haben dir eine neue Bestätigungs-E-Mail an ${email.trim()} gesendet. Bitte prüfe auch deinen Spam-Ordner.`
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'E-Mail konnte nicht gesendet werden.');
     } finally {
       setBusy(false);
     }
@@ -426,23 +404,6 @@ export const WebAuthScreen: React.FC = () => {
                 </p>
               </div>
               <div>
-                <label className="sse-input-label" htmlFor="register-email">
-                  E-Mail-Adresse
-                </label>
-                <input
-                  id="register-email"
-                  type="email"
-                  autoComplete="email"
-                  inputMode="email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  className="sse-input"
-                  placeholder="name@domain.de"
-                  disabled={busy}
-                  required
-                />
-              </div>
-              <div>
                 <label className="sse-input-label" htmlFor="register-password">
                   Passwort
                 </label>
@@ -474,8 +435,8 @@ export const WebAuthScreen: React.FC = () => {
                 </div>
               </div>
               <p className="text-xs leading-relaxed text-mist">
-                Nach der Registrierung senden wir dir eine Bestätigungs-E-Mail. Die Anmeldung ist
-                erst nach der Bestätigung möglich.
+                Danach bist du direkt angemeldet und meldest dich künftig mit Benutzername und
+                Passwort an.
               </p>
               <button
                 type="submit"
@@ -488,14 +449,6 @@ export const WebAuthScreen: React.FC = () => {
                   <UserPlus className="h-5 w-5" />
                 )}
                 Konto erstellen
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleResend()}
-                disabled={busy || !online}
-                className="sse-btn-ghost sy-tap w-full text-sm"
-              >
-                Bestätigungs-E-Mail erneut senden
               </button>
             </form>
           ) : null}
