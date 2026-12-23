@@ -14,6 +14,14 @@ import {
   clearPendingClaim,
   loadPendingClaim,
 } from '../lib/guest';
+import {
+  clearStoredSupportSessionId,
+  endSupportSession,
+  getSupportSession,
+  loadStoredSupportSessionId,
+  type SupportSessionInfo,
+} from '../lib/support';
+import { SupportSessionBanner } from '../components/SupportBanner';
 import { Avatar } from '../components/Avatar';
 import { ChatList } from '../components/ChatList';
 import { ChatThread } from '../components/ChatThread';
@@ -46,6 +54,8 @@ export const WebApp: React.FC = () => {
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [pendingChatId, setPendingChatId] = useState<string | null>(null);
+  const [supportSession, setSupportSession] = useState<SupportSessionInfo | null>(null);
+  const [supportEnding, setSupportEnding] = useState(false);
   const claimBusyRef = useRef(false);
 
   const mode = profile?.account_mode ?? null;
@@ -70,6 +80,53 @@ export const WebApp: React.FC = () => {
     if (!user) return;
     void syncPushSubscription();
   }, [user]);
+
+  // Aktive Support-Sitzung des Mitarbeiters als Banner anzeigen.
+  useEffect(() => {
+    if (!user) return;
+    const storedId = loadStoredSupportSessionId();
+    if (!storedId) {
+      setSupportSession(null);
+      return;
+    }
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const next = await getSupportSession(storedId);
+        if (cancelled) return;
+        if (next.active) {
+          setSupportSession(next);
+        } else {
+          clearStoredSupportSessionId();
+          setSupportSession(null);
+        }
+      } catch {
+        if (!cancelled) {
+          clearStoredSupportSessionId();
+          setSupportSession(null);
+        }
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 20_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [user]);
+
+  const handleEndSupport = async () => {
+    if (!supportSession) return;
+    setSupportEnding(true);
+    try {
+      await endSupportSession(supportSession.sessionId);
+    } catch {
+      // Sitzung gilt lokal trotzdem als beendet.
+    }
+    clearStoredSupportSessionId();
+    setSupportSession(null);
+    setSupportEnding(false);
+  };
 
   // Nach Registrierung/Anmeldung den Gast-Raum übernehmen und öffnen.
   useEffect(() => {
@@ -147,6 +204,15 @@ export const WebApp: React.FC = () => {
 
   return (
     <div className="sse-shell-bg flex h-[100dvh] flex-col overflow-hidden lg:flex-row">
+      {supportSession ? (
+        <div className="fixed inset-x-0 top-0 z-[70]">
+          <SupportSessionBanner
+            session={supportSession}
+            onEnd={() => void handleEndSupport()}
+            busy={supportEnding}
+          />
+        </div>
+      ) : null}
       <aside className="hidden w-64 shrink-0 flex-col border-r border-line bg-panel/70 px-4 py-5 backdrop-blur lg:flex">
         <Logo />
         <nav className="mt-7 flex flex-col gap-1.5" aria-label="Hauptnavigation">

@@ -9,6 +9,7 @@ import { WebAuthScreen } from './web/WebAuthScreen';
 import { WebApp } from './web/WebApp';
 import { MobileAndroidApp } from './mobile/MobileAndroidApp';
 import { GuestRoomApp } from './guest/GuestRoomApp';
+import { AdminApp } from './admin/AdminApp';
 import { guestTokenForPath } from './lib/guest';
 
 class AppErrorBoundary extends React.Component<
@@ -48,6 +49,10 @@ class AppErrorBoundary extends React.Component<
 const RoutedApp: React.FC = () => {
   const { status } = useAuth();
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
+  const cleanPath = pathname.replace(/\/+$/, '') || '/';
+  if (cleanPath === '/admin' || cleanPath.startsWith('/admin/')) {
+    return <AdminApp />;
+  }
   const guestToken = pathname ? guestTokenForPath(pathname) : null;
   if (guestToken) {
     return <GuestRoomApp token={guestToken} />;

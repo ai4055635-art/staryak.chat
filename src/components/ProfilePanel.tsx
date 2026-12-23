@@ -16,6 +16,12 @@ import { mapDataError } from '../lib/errors';
 import { formatDate } from '../lib/format';
 import { encryptSessionTokens, parseQrLoginContent } from '../lib/qrCrypto';
 import {
+  createSupportPin,
+  getSupportStatus,
+  revokeSupportAccess,
+  type SupportStatus,
+} from '../lib/support';
+import {
   disablePush,
   enablePush,
   getPushPermission,
@@ -72,6 +78,11 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
   const [recoveryOk, setRecoveryOk] = useState(false);
+  const [supportStatus, setSupportStatus] = useState<SupportStatus | null>(null);
+  const [supportPin, setSupportPin] = useState<{ pin: string; expiresAt: string } | null>(null);
+  const [supportBusy, setSupportBusy] = useState(false);
+  const [supportError, setSupportError] = useState<string | null>(null);
+  const [supportOk, setSupportOk] = useState<string | null>(null);
 
   useEffect(() => {
     if (!profile) return;
@@ -80,6 +91,18 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
     setAbout(profile.about || '');
     setAvatarUrl(profile.avatar_url || '');
   }, [profile]);
+
+  useEffect(() => {
+    let active = true;
+    void getSupportStatus()
+      .then((status) => {
+        if (active) setSupportStatus(status);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!saveOk) return;
@@ -205,6 +228,42 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
       );
     } finally {
       setModeSaving(false);
+    }
+  };
+
+  const handleCreateSupportPin = async () => {
+    setSupportBusy(true);
+    setSupportError(null);
+    setSupportOk(null);
+    try {
+      const result = await createSupportPin();
+      setSupportPin(result);
+      setSupportOk('Support-PIN erstellt. Sie ist 15 Minuten gültig und nur einmal nutzbar.');
+      setSupportStatus(await getSupportStatus().catch(() => supportStatus));
+    } catch (err) {
+      setSupportError(
+        err instanceof Error ? err.message : 'Support-PIN konnte nicht erstellt werden.'
+      );
+    } finally {
+      setSupportBusy(false);
+    }
+  };
+
+  const handleRevokeSupport = async () => {
+    setSupportBusy(true);
+    setSupportError(null);
+    setSupportOk(null);
+    try {
+      await revokeSupportAccess();
+      setSupportPin(null);
+      setSupportOk('Support-Zugriff widerrufen. Aktive PIN und laufende Sitzung sind beendet.');
+      setSupportStatus(await getSupportStatus().catch(() => null));
+    } catch (err) {
+      setSupportError(
+        err instanceof Error ? err.message : 'Support-Zugriff konnte nicht widerrufen werden.'
+      );
+    } finally {
+      setSupportBusy(false);
     }
   };
 
@@ -481,6 +540,88 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
             </button>
           </div>
         </form>
+      </section>
+
+      <section className="sse-card flex flex-col gap-3 p-5">
+        <div>
+          <h3 className="text-base font-extrabold text-snow">Support-Zugriff</h3>
+          <p className="mt-1 text-sm leading-relaxed text-mist">
+            Erlaube dem Support einmalig einen lesenden Einblick in dein Konto. Die 6-stellige
+            Support-PIN ist 15 Minuten gültig und nur einmal nutzbar. Teile sie nur dem Support
+            mit, dem du Zugriff geben willst.
+          </p>
+        </div>
+        {supportError ? <Alert tone="error">{supportError}</Alert> : null}
+        {supportOk ? <Alert tone="success">{supportOk}</Alert> : null}
+        {supportPin ? (
+          <Alert tone="warn">
+            <span className="font-extrabold">Support-PIN: {supportPin.pin}</span>
+            <br />
+            Gültig bis{' '}
+            {new Date(supportPin.expiresAt).toLocaleTimeString('de-DE', {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}{' '}
+            Uhr. Wird nur einmal angezeigt.
+          </Alert>
+        ) : supportStatus?.activePinExpiresAt ? (
+          <p className="text-xs text-mist">
+            Aktive Support-PIN bis{' '}
+            {new Date(supportStatus.activePinExpiresAt).toLocaleTimeString('de-DE', {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}{' '}
+            Uhr.
+          </p>
+        ) : null}
+        {supportStatus?.activeSessionExpiresAt ? (
+          <p className="text-xs text-mist">
+            Eine Support-Sitzung ist aktiv bis{' '}
+            {new Date(supportStatus.activeSessionExpiresAt).toLocaleTimeString('de-DE', {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}{' '}
+            Uhr.
+          </p>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleCreateSupportPin()}
+            disabled={supportBusy || !user}
+            className="sse-btn-primary sy-tap min-h-[48px]"
+          >
+            {supportBusy ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <KeyRound className="h-4 w-4" />
+            )}
+            Support-Zugriff erlauben
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleRevokeSupport()}
+            disabled={supportBusy || !user}
+            className="sse-btn-secondary sy-tap min-h-[48px]"
+          >
+            Zugriff sofort widerrufen
+          </button>
+        </div>
+        {supportStatus?.lastAccess ? (
+          <p className="text-xs leading-relaxed text-mist">
+            Letzter Support-Zugriff:{' '}
+            {new Date(supportStatus.lastAccess.started_at).toLocaleString('de-DE', {
+              dateStyle: 'medium',
+              timeStyle: 'short',
+            })}
+            {supportStatus.lastAccess.staff_email
+              ? ` durch ${supportStatus.lastAccess.staff_email}`
+              : ''}
+            {supportStatus.lastAccess.ended_at ? ' (beendet)' : ' (aktiv)'}
+          </p>
+        ) : (
+          <p className="text-xs text-mist">Noch kein Support-Zugriff.</p>
+        )}
       </section>
 
       <section className="sse-card flex flex-col gap-3 p-5">
