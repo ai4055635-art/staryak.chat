@@ -141,7 +141,7 @@ export const MobileAndroidApp: React.FC<MobileAndroidAppProps> = ({ platform = '
   if (status === 'unconfigured') return <ConfigMissingState />;
   if (status === 'loading' || (authenticated && profileLoading && !profile)) {
     return (
-      <div className="sy-mobile-root sse-shell-bg">
+      <div className="sy-mobile-root sse-shell-bg sy-safe-x">
         <LoadingState label="Sitzung wird geprüft…" className="m-auto" />
       </div>
     );
@@ -150,7 +150,7 @@ export const MobileAndroidApp: React.FC<MobileAndroidAppProps> = ({ platform = '
 
   if (profile && !mode) {
     return (
-      <div className="sy-mobile-root">
+      <div className="sy-mobile-root sy-safe-x">
         <OnboardingModeScreen />
       </div>
     );
@@ -184,7 +184,7 @@ export const MobileAndroidApp: React.FC<MobileAndroidAppProps> = ({ platform = '
 
   if (selectedChat) {
     return (
-      <div className="sy-mobile-root">
+      <div className="sy-mobile-root sy-safe-x">
         <ChatThread
           chat={selectedChat}
           currentUserId={user.id}
@@ -200,7 +200,7 @@ export const MobileAndroidApp: React.FC<MobileAndroidAppProps> = ({ platform = '
 
 
   return (
-    <div className="sy-mobile-root">
+    <div className="sy-mobile-root sy-safe-x">
       <header
         className="shrink-0 border-b border-line bg-panel/85 px-4 pb-3 backdrop-blur"
         style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}

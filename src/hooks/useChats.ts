@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { mapDataError } from '../lib/errors';
 import { ensureRealtimeConnected, onAppResume } from '../lib/appResume';
+import { DEFAULT_TIMEOUT_MS, withTimeout } from '../lib/async';
 import type { ChatSummary, ConnectionState } from '../types';
 
 export interface UseChatsResult {
@@ -26,7 +27,7 @@ function normalizeChat(row: Partial<ChatSummary>): ChatSummary {
     starred: Boolean(row.starred),
     muted: Boolean(row.muted),
     archived: Boolean(row.archived),
-    unread_count: Number(row.unread_count ?? 0),
+    unread_count: Math.max(0, Math.floor(Number(row.unread_count ?? 0)) || 0),
     last_body: row.last_body ? String(row.last_body) : null,
     last_kind: row.last_kind ? String(row.last_kind) : null,
     last_sender_id: row.last_sender_id ? String(row.last_sender_id) : null,
@@ -35,7 +36,7 @@ function normalizeChat(row: Partial<ChatSummary>): ChatSummary {
     other_user_id: row.other_user_id ? String(row.other_user_id) : null,
     other_name: row.other_name ? String(row.other_name) : null,
     other_avatar: row.other_avatar ? String(row.other_avatar) : null,
-    member_count: Number(row.member_count ?? 0),
+    member_count: Math.max(0, Math.floor(Number(row.member_count ?? 0)) || 0),
   };
 }
 
@@ -64,7 +65,10 @@ export function useChats(enabled: boolean): UseChatsResult {
 
     const fetchAll = async (showError: boolean) => {
       try {
-        const { data, error: rpcError } = await client.rpc('list_my_chats');
+        const { data, error: rpcError } = await withTimeout(
+          client.rpc('list_my_chats'),
+          DEFAULT_TIMEOUT_MS
+        );
         if (rpcError) throw rpcError;
         if (cancelled) return;
         const rows = (Array.isArray(data) ? data : []) as Array<Partial<ChatSummary>>;
@@ -160,9 +164,12 @@ export function useChats(enabled: boolean): UseChatsResult {
 
   const startDirect = useCallback(async (username: string): Promise<string> => {
     if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
-    const { data, error: rpcError } = await supabase.rpc('sy_create_direct_chat_by_username', {
-      _username: username.trim().toLowerCase(),
-    });
+    const { data, error: rpcError } = await withTimeout(
+      supabase.rpc('sy_create_direct_chat_by_username', {
+        _username: username.trim().toLowerCase(),
+      }),
+      DEFAULT_TIMEOUT_MS
+    );
     if (rpcError) {
       throw new Error(mapDataError(rpcError, 'Chat konnte nicht erstellt werden.'));
     }
@@ -172,10 +179,13 @@ export function useChats(enabled: boolean): UseChatsResult {
   const createGroup = useCallback(
     async (title: string, usernames: string[]): Promise<string> => {
       if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
-      const { data, error: rpcError } = await supabase.rpc('sy_create_group_chat_by_usernames', {
-        _title: title.trim(),
-        _usernames: usernames.map((name) => name.trim().toLowerCase()),
-      });
+      const { data, error: rpcError } = await withTimeout(
+        supabase.rpc('sy_create_group_chat_by_usernames', {
+          _title: title.trim(),
+          _usernames: usernames.map((name) => name.trim().toLowerCase()),
+        }),
+        DEFAULT_TIMEOUT_MS
+      );
       if (rpcError) {
         throw new Error(mapDataError(rpcError, 'Gruppe konnte nicht erstellt werden.'));
       }

@@ -51,7 +51,10 @@ const RoutedApp: React.FC = () => {
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
   const cleanPath = pathname.replace(/\/+$/, '') || '/';
   if (cleanPath === '/admin' || cleanPath.startsWith('/admin/')) {
-    return <AdminApp />;
+    return <AdminApp portal="admin" />;
+  }
+  if (cleanPath === '/support' || cleanPath.startsWith('/support/')) {
+    return <AdminApp portal="support" />;
   }
   const guestToken = pathname ? guestTokenForPath(pathname) : null;
   if (guestToken) {

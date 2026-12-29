@@ -1,6 +1,8 @@
 import { supabase } from './supabase';
 import { mapDataError } from './errors';
 import type { MessageRow } from '../types';
+import { DEFAULT_TIMEOUT_MS, withTimeout } from './async';
+import { sanitizeGuestName, sanitizeMessageBody } from './validation';
 
 export interface GuestSession {
   guestId: string;
@@ -154,9 +156,12 @@ export function dismissGuestBanner(guestId: string): void {
 
 export async function getGuestLink(conversationId: string): Promise<GuestLinkState> {
   if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
-  const { data, error } = await supabase.rpc('sy_get_guest_link', {
-    p_conversation_id: conversationId,
-  });
+  const { data, error } = await withTimeout(
+    supabase.rpc('sy_get_guest_link', {
+      p_conversation_id: conversationId,
+    }),
+    DEFAULT_TIMEOUT_MS
+  );
   if (error) throw new Error(mapDataError(error, 'Gast-Link konnte nicht geladen werden.'));
   const obj = asObject<GuestLinkState>(data);
   return {
@@ -168,9 +173,12 @@ export async function getGuestLink(conversationId: string): Promise<GuestLinkSta
 
 export async function createGuestLink(conversationId: string): Promise<GuestLinkState> {
   if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
-  const { data, error } = await supabase.rpc('sy_create_guest_link', {
-    p_conversation_id: conversationId,
-  });
+  const { data, error } = await withTimeout(
+    supabase.rpc('sy_create_guest_link', {
+      p_conversation_id: conversationId,
+    }),
+    DEFAULT_TIMEOUT_MS
+  );
   if (error) throw new Error(mapDataError(error, 'Gast-Link konnte nicht erstellt werden.'));
   const obj = asObject<GuestLinkState>(data);
   if (!obj?.token) throw new Error('Gast-Link konnte nicht erstellt werden.');
@@ -183,9 +191,12 @@ export async function createGuestLink(conversationId: string): Promise<GuestLink
 
 export async function revokeGuestLink(conversationId: string): Promise<void> {
   if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
-  const { error } = await supabase.rpc('sy_revoke_guest_link', {
-    p_conversation_id: conversationId,
-  });
+  const { error } = await withTimeout(
+    supabase.rpc('sy_revoke_guest_link', {
+      p_conversation_id: conversationId,
+    }),
+    DEFAULT_TIMEOUT_MS
+  );
   if (error) throw new Error(mapDataError(error, 'Gast-Link konnte nicht deaktiviert werden.'));
 }
 
@@ -194,10 +205,15 @@ export async function joinGuestRoom(
   displayName: string
 ): Promise<GuestSession> {
   if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
-  const { data, error } = await supabase.rpc('sy_guest_join', {
-    p_token: token,
-    p_display_name: displayName.trim(),
-  });
+  const cleanName = sanitizeGuestName(displayName);
+  if (!cleanName) throw new Error('Bitte gib einen Spitznamen ein.');
+  const { data, error } = await withTimeout(
+    supabase.rpc('sy_guest_join', {
+      p_token: token,
+      p_display_name: cleanName,
+    }),
+    DEFAULT_TIMEOUT_MS
+  );
   if (error) throw new Error(mapDataError(error, 'Der Gast-Raum konnte nicht geöffnet werden.'));
   const obj = asObject<{
     guest_id: string;
@@ -209,7 +225,7 @@ export async function joinGuestRoom(
   }
   const session: GuestSession = {
     guestId: String(obj.guest_id),
-    displayName: String(obj.display_name || displayName.trim()),
+    displayName: String(obj.display_name || cleanName),
     roomId: String(obj.room_id),
     token,
   };
@@ -222,10 +238,13 @@ export async function fetchGuestRoom(
   guestId: string
 ): Promise<GuestRoomState> {
   if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
-  const { data, error } = await supabase.rpc('sy_guest_room', {
-    p_token: token,
-    p_guest_id: guestId,
-  });
+  const { data, error } = await withTimeout(
+    supabase.rpc('sy_guest_room', {
+      p_token: token,
+      p_guest_id: guestId,
+    }),
+    DEFAULT_TIMEOUT_MS
+  );
   if (error) throw new Error(mapDataError(error, 'Der Gast-Raum konnte nicht geladen werden.'));
   const obj = asObject<{
     guest_id: string;
@@ -252,11 +271,16 @@ export async function sendGuestMessage(
   body: string
 ): Promise<MessageRow> {
   if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
-  const { data, error } = await supabase.rpc('sy_guest_send_message', {
-    p_token: token,
-    p_guest_id: guestId,
-    p_body: body,
-  });
+  const cleanBody = sanitizeMessageBody(body);
+  if (!cleanBody) throw new Error('Die Nachricht ist leer.');
+  const { data, error } = await withTimeout(
+    supabase.rpc('sy_guest_send_message', {
+      p_token: token,
+      p_guest_id: guestId,
+      p_body: cleanBody,
+    }),
+    DEFAULT_TIMEOUT_MS
+  );
   if (error) throw new Error(mapDataError(error, 'Nachricht konnte nicht gesendet werden.'));
   const row = asObject<MessageRow>(data);
   if (!row?.id) throw new Error('Nachricht konnte nicht gesendet werden.');
@@ -266,10 +290,13 @@ export async function sendGuestMessage(
 export async function claimPendingGuestRoom(): Promise<string | null> {
   const pending = loadPendingClaim();
   if (!pending || !supabase) return null;
-  const { data, error } = await supabase.rpc('sy_claim_guest_room', {
-    p_token: pending.token,
-    p_guest_id: pending.guestId,
-  });
+  const { data, error } = await withTimeout(
+    supabase.rpc('sy_claim_guest_room', {
+      p_token: pending.token,
+      p_guest_id: pending.guestId,
+    }),
+    DEFAULT_TIMEOUT_MS
+  );
   if (error) {
     throw new Error(mapDataError(error, 'Der Gast-Raum konnte nicht übernommen werden.'));
   }

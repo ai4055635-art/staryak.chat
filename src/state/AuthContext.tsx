@@ -12,6 +12,20 @@ import { mapAuthError, mapDataError } from '../lib/errors';
 import { ensureRealtimeConnected, onAppResume } from '../lib/appResume';
 import { isAccountMode, type AccountMode } from '../lib/modes';
 import { disablePush, unregisterNativePush } from '../lib/push';
+import { AUTH_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, withTimeout } from '../lib/async';
+import { clearClientCaches } from '../lib/safeStorage';
+import {
+  DISPLAY_NAME_MAX,
+  clampCodePoints,
+  deriveFallbackDisplayName,
+  isValidEmail,
+  isValidUsername,
+  sanitizeAbout,
+  sanitizeDisplayName,
+  sanitizeUsername,
+  validatePassword,
+  validateRecoveryCode,
+} from '../lib/validation';
 
 export interface Profile {
   id: string;
@@ -70,7 +84,6 @@ interface AuthContextValue {
 
 const PROFILE_COLUMNS =
   'id, username, account_mode, display_name, about, avatar_url, onboarded, last_seen_at, created_at';
-const USERNAME_PATTERN = /^[a-z0-9_]{3,20}$/;
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -124,7 +137,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (active) setAuthReady(true);
       });
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (event === 'SIGNED_OUT' || !nextSession) {
+        clearClientCaches();
+      }
       setSession(nextSession ?? null);
       setAuthReady(true);
     });
@@ -157,21 +173,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!options?.silent) setProfileLoading(true);
       setProfileError(null);
       try {
-        const { data, error } = await supabase
-          .from('profiles')
-          .select(PROFILE_COLUMNS)
-          .eq('id', userId)
-          .maybeSingle();
+        const { data, error } = await withTimeout(
+          supabase
+            .from('profiles')
+            .select(PROFILE_COLUMNS)
+            .eq('id', userId)
+            .maybeSingle(),
+          DEFAULT_TIMEOUT_MS
+        );
         if (error) throw error;
 
         let row = normalizeProfileRow(data);
         if (!row) {
-          const fallbackName =
-            userMetaName.trim() || (userEmail ? userEmail.split('@')[0] : '') || 'StarYak Nutzer';
-          const { data: ensured, error: ensureError } = await supabase.rpc('ensure_profile', {
-            p_display_name: fallbackName,
-            p_username: userMetaUsername || null,
+          // Metadaten (z. B. Apple-Name) vor E-Mail nutzen; private Relay-Adressen
+          // werden nie als Anzeigename verwendet.
+          const fallbackName = deriveFallbackDisplayName({
+            metadata: (session?.user?.user_metadata ?? null) as Record<string, unknown> | null,
+            email: userEmail,
+            username: userMetaUsername,
           });
+          const { data: ensured, error: ensureError } = await withTimeout(
+            supabase.rpc('ensure_profile', {
+              p_display_name: fallbackName,
+              p_username: userMetaUsername || null,
+            }),
+            DEFAULT_TIMEOUT_MS
+          );
           if (ensureError) throw ensureError;
           row = normalizeProfileRow(ensured);
         }
@@ -186,7 +213,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setProfileLoading(false);
       }
     },
-    [userId, userEmail, userMetaName, userMetaUsername]
+    [userId, userEmail, userMetaName, userMetaUsername, session?.user?.user_metadata]
   );
 
   useEffect(() => {
@@ -216,12 +243,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signIn = useCallback(async (identifier: string, password: string) => {
     if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
     const clean = identifier.trim().toLowerCase();
+    if (!clean) throw new Error('Bitte gib deinen Benutzernamen ein.');
+    if (!password) throw new Error('Bitte gib dein Passwort ein.');
+    if (clean.includes('@') && !isValidEmail(clean)) {
+      throw new Error('Bitte gib eine gültige E-Mail-Adresse ein.');
+    }
     let email = clean;
     if (!clean.includes('@')) {
-      const { data, error: lookupError } = await supabase.rpc('sy_login_username', {
-        p_username: clean.replace(/^@+/, ''),
-        p_password: password,
-      });
+      const { data, error: lookupError } = await withTimeout(
+        supabase.rpc('sy_login_username', {
+          p_username: clean.replace(/^@+/, ''),
+          p_password: password,
+        }),
+        AUTH_TIMEOUT_MS
+      );
       if (lookupError) throw new Error(mapDataError(lookupError, 'Anmeldung fehlgeschlagen.'));
       const resolved = typeof data === 'string' ? data.trim() : '';
       if (!resolved) {
@@ -229,10 +264,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       email = resolved.toLowerCase();
     }
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
+    const { data, error } = await withTimeout(
+      supabase.auth.signInWithPassword({
+        email,
+        password,
+      }),
+      AUTH_TIMEOUT_MS
+    );
     if (error) throw new Error(mapAuthError(error));
     setSession(data.session ?? null);
     setAuthReady(true);
@@ -247,33 +285,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       recoveryCode: string
     ): Promise<SignUpResult> => {
       if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
-      const cleanName = displayName.trim().slice(0, 60);
-      const cleanUsername = username.trim().toLowerCase();
+      const cleanUsername = sanitizeUsername(username);
+      const cleanName = sanitizeDisplayName(displayName) || cleanUsername;
       const cleanRecoveryCode = recoveryCode.trim().toUpperCase();
-      if (!USERNAME_PATTERN.test(cleanUsername)) {
+      const passwordError = validatePassword(password);
+      if (passwordError) throw new Error(passwordError);
+      if (!isValidUsername(cleanUsername)) {
         throw new Error(
           'Der Benutzername muss 3 bis 20 Zeichen haben und darf nur Kleinbuchstaben, Zahlen und _ enthalten.'
         );
       }
-      if (cleanRecoveryCode.length < 8 || cleanRecoveryCode.length > 32) {
-        throw new Error('Der Wiederherstellungscode muss 8 bis 32 Zeichen haben.');
-      }
+      const recoveryError = validateRecoveryCode(cleanRecoveryCode);
+      if (recoveryError) throw new Error(recoveryError);
       // Ohne E-Mail: interne Adresse aus dem eindeutigen Benutzernamen.
       const cleanEmail = email.trim().toLowerCase();
+      if (cleanEmail && !isValidEmail(cleanEmail)) {
+        throw new Error('Bitte gib eine gültige E-Mail-Adresse ein.');
+      }
       const signupEmail = cleanEmail || `${cleanUsername}@users.staryak.chat`;
-      const { data, error } = await supabase.auth.signUp({
-        email: signupEmail,
-        password,
-        options: {
-          data: { display_name: cleanName, username: cleanUsername },
-          emailRedirectTo: SITE_URL,
-        },
-      });
+      const { data, error } = await withTimeout(
+        supabase.auth.signUp({
+          email: signupEmail,
+          password,
+          options: {
+            data: { display_name: cleanName.slice(0, DISPLAY_NAME_MAX), username: cleanUsername },
+            emailRedirectTo: SITE_URL,
+          },
+        }),
+        AUTH_TIMEOUT_MS
+      );
       if (error) throw new Error(mapAuthError(error));
       if (data.session) {
-        const { error: codeError } = await supabase.rpc('sy_set_recovery_code', {
-          p_code: cleanRecoveryCode,
-        });
+        const { error: codeError } = await withTimeout(
+          supabase.rpc('sy_set_recovery_code', {
+            p_code: cleanRecoveryCode,
+          }),
+          AUTH_TIMEOUT_MS
+        );
         if (codeError) {
           throw new Error(
             mapDataError(codeError, 'Wiederherstellungscode konnte nicht gespeichert werden.')
@@ -291,10 +339,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const setRecoveryCode = useCallback(async (code: string) => {
     if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
     const clean = code.trim().toUpperCase();
-    if (clean.length < 8 || clean.length > 32) {
-      throw new Error('Der Wiederherstellungscode muss 8 bis 32 Zeichen haben.');
-    }
-    const { data, error } = await supabase.rpc('sy_set_recovery_code', { p_code: clean });
+    const recoveryError = validateRecoveryCode(clean);
+    if (recoveryError) throw new Error(recoveryError);
+    const { data, error } = await withTimeout(
+      supabase.rpc('sy_set_recovery_code', { p_code: clean }),
+      DEFAULT_TIMEOUT_MS
+    );
     if (error) {
       throw new Error(mapDataError(error, 'Wiederherstellungscode konnte nicht gespeichert werden.'));
     }
@@ -306,11 +356,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const resetPasswordWithCode = useCallback(
     async (username: string, code: string, newPassword: string) => {
       if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
-      const { data, error } = await supabase.rpc('sy_reset_password_with_code', {
-        p_username: username.trim().toLowerCase().replace(/^@+/, ''),
-        p_code: code.trim().toUpperCase(),
-        p_new_password: newPassword,
-      });
+      const passwordError = validatePassword(newPassword);
+      if (passwordError) throw new Error(passwordError);
+      const cleanUsername = sanitizeUsername(username);
+      if (!cleanUsername) throw new Error('Bitte gib deinen Benutzernamen ein.');
+      const recoveryError = validateRecoveryCode(code);
+      if (recoveryError) throw new Error(recoveryError);
+      const { data, error } = await withTimeout(
+        supabase.rpc('sy_reset_password_with_code', {
+          p_username: cleanUsername,
+          p_code: code.trim().toUpperCase(),
+          p_new_password: newPassword,
+        }),
+        AUTH_TIMEOUT_MS
+      );
       if (error) throw new Error(mapDataError(error, 'Passwort konnte nicht zurückgesetzt werden.'));
       if (data !== true) throw new Error('Passwort konnte nicht zurückgesetzt werden.');
     },
@@ -321,13 +380,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail) throw new Error('Bitte gib zuerst deine E-Mail-Adresse ein.');
-    const { error } = await supabase.auth.resend({
-      type: 'signup',
-      email: cleanEmail,
-      options: {
-        emailRedirectTo: SITE_URL,
-      },
-    });
+    if (!isValidEmail(cleanEmail)) throw new Error('Bitte gib eine gültige E-Mail-Adresse ein.');
+    const { error } = await withTimeout(
+      supabase.auth.resend({
+        type: 'signup',
+        email: cleanEmail,
+        options: {
+          emailRedirectTo: SITE_URL,
+        },
+      }),
+      AUTH_TIMEOUT_MS
+    );
     if (error) throw new Error(mapAuthError(error));
   }, []);
 
@@ -343,8 +406,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {
       // Native Brücke ist optional.
     }
-    const { error } = await supabase.auth.signOut();
+    const { error } = await withTimeout(supabase.auth.signOut(), AUTH_TIMEOUT_MS);
     if (error) throw new Error(mapAuthError(error));
+    clearClientCaches();
     setSession(null);
     setProfile(null);
   }, []);
@@ -354,15 +418,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!supabase || !userId) throw new Error('Nicht angemeldet.');
       const payload: Record<string, unknown> = {};
       if (patch.display_name !== undefined) {
-        const cleanName = patch.display_name.trim().replace(/\s+/g, ' ').slice(0, 60);
+        const cleanName = sanitizeDisplayName(patch.display_name);
         if (!cleanName) throw new Error('Bitte gib einen Anzeigenamen ein.');
         payload.display_name = cleanName;
       }
       if (patch.about !== undefined) {
-        payload.about = patch.about.trim().slice(0, 160);
+        payload.about = sanitizeAbout(patch.about);
       }
       if (patch.avatar_url !== undefined) {
-        const cleanUrl = (patch.avatar_url || '').trim().slice(0, 500);
+        const cleanUrl = clampCodePoints((patch.avatar_url || '').trim(), 500);
         if (cleanUrl && !/^https?:\/\//i.test(cleanUrl)) {
           throw new Error('Die Avatar-URL muss mit http:// oder https:// beginnen.');
         }
@@ -370,12 +434,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       if (Object.keys(payload).length === 0) return;
 
-      const { data, error } = await supabase
-        .from('profiles')
-        .update(payload)
-        .eq('id', userId)
-        .select(PROFILE_COLUMNS)
-        .single();
+      const { data, error } = await withTimeout(
+        supabase
+          .from('profiles')
+          .update(payload)
+          .eq('id', userId)
+          .select(PROFILE_COLUMNS)
+          .single(),
+        DEFAULT_TIMEOUT_MS
+      );
       if (error) throw new Error(mapDataError(error, 'Profil konnte nicht gespeichert werden.'));
       setProfile(normalizeProfileRow(data));
     },
@@ -385,13 +452,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const updateUsername = useCallback(
     async (username: string) => {
       if (!supabase || !userId) throw new Error('Nicht angemeldet.');
-      const clean = username.trim().toLowerCase();
-      if (!USERNAME_PATTERN.test(clean)) {
+      const clean = sanitizeUsername(username);
+      if (!isValidUsername(clean)) {
         throw new Error(
           'Der Benutzername muss 3 bis 20 Zeichen haben und darf nur Kleinbuchstaben, Zahlen und _ enthalten.'
         );
       }
-      const { data, error } = await supabase.rpc('update_my_username', { p_username: clean });
+      const { data, error } = await withTimeout(
+        supabase.rpc('update_my_username', { p_username: clean }),
+        DEFAULT_TIMEOUT_MS
+      );
       if (error) throw new Error(mapDataError(error, 'Benutzername konnte nicht gespeichert werden.'));
       const row = normalizeProfileRow(data);
       if (row) setProfile(row);
@@ -402,7 +472,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const setAccountMode = useCallback(
     async (mode: AccountMode) => {
       if (!supabase || !userId) throw new Error('Nicht angemeldet.');
-      const { data, error } = await supabase.rpc('set_account_mode', { p_mode: mode });
+      const { data, error } = await withTimeout(
+        supabase.rpc('set_account_mode', { p_mode: mode }),
+        DEFAULT_TIMEOUT_MS
+      );
       if (error) throw new Error(mapDataError(error, 'Bereich konnte nicht gespeichert werden.'));
       const row = normalizeProfileRow(data);
       if (row) setProfile(row);
@@ -412,9 +485,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const requestPasswordReset = useCallback(async (email: string) => {
     if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
-    const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
-      redirectTo: SITE_URL,
-    });
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) throw new Error('Bitte gib deine E-Mail-Adresse ein.');
+    if (!isValidEmail(cleanEmail)) throw new Error('Bitte gib eine gültige E-Mail-Adresse ein.');
+    const { error } = await withTimeout(
+      supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: SITE_URL,
+      }),
+      AUTH_TIMEOUT_MS
+    );
     if (error) throw new Error(mapAuthError(error));
   }, []);
 

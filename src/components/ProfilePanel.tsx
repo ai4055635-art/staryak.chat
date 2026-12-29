@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   BellOff,
@@ -36,6 +36,16 @@ import { ModeSelector } from './ModeSelector';
 import { QrLoginPanel } from './QrLoginPanel';
 import { QrScanner, type QrScanResult } from './QrScanner';
 import { Alert, ErrorState } from './StateViews';
+import {
+  ABOUT_MAX,
+  clampCodePoints,
+  isValidUsername,
+  sanitizeAbout,
+  sanitizeDisplayName,
+  sanitizeUsername,
+  unicodeLength,
+} from '../lib/validation';
+import { isPrivateRelayEmail } from '../lib/validation';
 
 interface ProfilePanelProps {
   variant: 'web' | 'mobile';
@@ -61,6 +71,7 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
   const [about, setAbout] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveOk, setSaveOk] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -187,28 +198,41 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
 
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!displayName.trim()) {
+    if (savingRef.current) return;
+    const cleanName = sanitizeDisplayName(displayName);
+    if (!cleanName) {
       setSaveError('Bitte gib einen Anzeigenamen ein.');
       return;
     }
+    const cleanUsername = sanitizeUsername(username);
+    if (!isValidUsername(cleanUsername)) {
+      setSaveError(
+        'Der Benutzername muss 3 bis 20 Zeichen haben und darf nur Kleinbuchstaben, Zahlen und _ enthalten.'
+      );
+      return;
+    }
+    const cleanAbout = sanitizeAbout(about);
+    const cleanAvatar = clampCodePoints((avatarUrl || '').trim(), 500);
+    if (cleanAvatar && !/^https?:\/\//i.test(cleanAvatar)) {
+      setSaveError('Die Avatar-URL muss mit http:// oder https:// beginnen.');
+      return;
+    }
+    savingRef.current = true;
     setSaving(true);
     setSaveError(null);
     setSaveOk(false);
     try {
-      const cleanUsername = username.trim().toLowerCase();
-      if (!/^[a-z0-9_]{3,20}$/.test(cleanUsername)) {
-        throw new Error(
-          'Der Benutzername muss 3 bis 20 Zeichen haben und darf nur Kleinbuchstaben, Zahlen und _ enthalten.'
-        );
-      }
       if (cleanUsername !== (profile?.username || '')) {
         await updateUsername(cleanUsername);
       }
-      await updateProfile({ display_name: displayName, about, avatar_url: avatarUrl });
+      await updateProfile({ display_name: cleanName, about: cleanAbout, avatar_url: cleanAvatar });
+      setDisplayName(cleanName);
+      setAbout(cleanAbout);
       setSaveOk(true);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Profil konnte nicht gespeichert werden.');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -396,15 +420,21 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
                 Supabase-Konto
               </span>
             </div>
-            <h2 className="mt-3 truncate text-xl font-extrabold text-snow">
+            <h2 className="mt-3 truncate text-xl font-extrabold text-snow" dir="auto">
               {profile?.display_name || 'Kein Anzeigename'}
             </h2>
             <p className="truncate text-sm font-semibold text-brand-soft">
               {profile?.username ? `@${profile.username}` : 'Kein Benutzername'}
             </p>
-            <p className="truncate text-sm text-mist">{user?.email || '–'}</p>
+            <p className="truncate text-sm text-mist">
+              {user?.email
+                ? isPrivateRelayEmail(user.email)
+                  ? `${user.email} (Apple Relay – verborgen)`
+                  : user.email
+                : '–'}
+            </p>
             {profile?.about ? (
-              <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-mist">
+              <p className="sy-text-safe mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed text-mist" dir="auto">
                 {profile.about}
               </p>
             ) : null}
@@ -425,6 +455,7 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
             </label>
             <input
               id="profile-display-name"
+              dir="auto"
               value={displayName}
               onChange={(event) => setDisplayName(event.target.value)}
               className="sse-input"
@@ -443,10 +474,10 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
               </span>
               <input
                 id="profile-username"
+                autoCapitalize="none"
+                dir="ltr"
                 value={username}
-                onChange={(event) =>
-                  setUsername(event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))
-                }
+                onChange={(event) => setUsername(sanitizeUsername(event.target.value))}
                 className="sse-input pl-8"
                 placeholder="benutzername"
                 maxLength={20}
@@ -463,14 +494,18 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
             </label>
             <textarea
               id="profile-about"
+              dir="auto"
               value={about}
               onChange={(event) => setAbout(event.target.value)}
-              className="sse-input resize-none"
+              className="sse-input sy-text-safe resize-none"
               placeholder="Kurz über dich (optional)"
               rows={2}
-              maxLength={160}
+              maxLength={ABOUT_MAX}
               disabled={saving}
             />
+            <p className="mt-1 text-right text-[11px] text-mist" aria-live="polite">
+              {unicodeLength(about)}/{ABOUT_MAX} Zeichen
+            </p>
           </div>
           <div>
             <label className="sse-input-label" htmlFor="profile-avatar-url">
@@ -480,6 +515,7 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
               id="profile-avatar-url"
               type="url"
               inputMode="url"
+              dir="ltr"
               value={avatarUrl}
               onChange={(event) => setAvatarUrl(event.target.value)}
               className="sse-input"

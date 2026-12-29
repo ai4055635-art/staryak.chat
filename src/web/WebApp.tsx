@@ -207,7 +207,7 @@ export const WebApp: React.FC = () => {
 
 
   return (
-    <div className="sse-shell-bg flex h-[100dvh] flex-col overflow-hidden lg:flex-row">
+    <div className="sse-shell-bg sy-safe-x flex h-[100dvh] flex-col overflow-hidden lg:flex-row">
       {supportSession ? (
         <div className="fixed inset-x-0 top-0 z-[70]">
           <SupportSessionBanner

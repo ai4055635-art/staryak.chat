@@ -17,6 +17,8 @@ import { useCall } from '../state/CallContext';
 import { useMessages } from '../hooks/useMessages';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { formatDayLabel, formatTime } from '../lib/format';
+import { usePersistentString } from '../hooks/usePersistentString';
+import { MESSAGE_MAX, unicodeLength } from '../lib/validation';
 import {
   createGuestLink,
   getGuestLink,
@@ -54,7 +56,8 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
       ? 'Private Unterhaltung · nur für Mitglieder sichtbar'
       : `Private Gruppe · ${chat.member_count} Mitglied${chat.member_count === 1 ? '' : 'er'}`;
   const online = useNetworkStatus();
-  const [draft, setDraft] = useState('');
+  // Entwurf pro Chat auch bei Rotation/Reload erhalten.
+  const [draft, setDraft] = usePersistentString(`staryak-draft:chat:${chat.id}`, '');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [callError, setCallError] = useState<string | null>(null);
@@ -76,7 +79,6 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
   };
 
   useEffect(() => {
-    setDraft('');
     setSendError(null);
     setCallError(null);
     setGuestLink(null);
@@ -454,9 +456,14 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
                       }`}
                     >
                       {!mine ? (
-                        <p className="mb-0.5 text-[11px] font-bold text-brand-soft">{senderName}</p>
+                        <p className="sy-text-safe mb-0.5 text-[11px] font-bold text-brand-soft" dir="auto">
+                          {senderName}
+                        </p>
                       ) : null}
-                      <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">
+                      <p
+                        className="sy-text-safe whitespace-pre-wrap break-words text-[15px] leading-relaxed"
+                        dir="auto"
+                      >
                         {message.body}
                       </p>
                       <p
@@ -493,6 +500,11 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
             {sendError}
           </div>
         ) : null}
+        {unicodeLength(draft) > MESSAGE_MAX - 400 ? (
+          <p className="mb-1 text-right text-[11px] text-mist" aria-live="polite">
+            {unicodeLength(draft)}/{MESSAGE_MAX} Zeichen
+          </p>
+        ) : null}
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -508,10 +520,11 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
             onFocus={() => window.setTimeout(() => scrollToBottom(false), 250)}
             placeholder={`Nachricht an ${chatName}…`}
             rows={1}
-            maxLength={4000}
+            maxLength={MESSAGE_MAX}
+            dir="auto"
             enterKeyHint="send"
             aria-label="Nachricht schreiben"
-            className="sse-input max-h-[120px] min-h-[48px] flex-1 resize-none rounded-[1.5rem] py-3 leading-snug"
+            className="sse-input sy-text-safe max-h-[120px] min-h-[48px] min-w-0 flex-1 resize-none rounded-[1.5rem] py-3 leading-snug"
           />
           <button
             type="submit"

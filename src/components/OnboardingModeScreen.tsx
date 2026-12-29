@@ -1,21 +1,33 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { ArrowRight, Loader2 } from 'lucide-react';
 import { useAuth } from '../state/AuthContext';
 import { isAccountMode, type AccountMode } from '../lib/modes';
 import { Logo } from './Logo';
 import { ModeSelector } from './ModeSelector';
 import { Alert } from './StateViews';
+import { safeGetItem, safeSetItem } from '../lib/safeStorage';
+
+const ONBOARDING_MODE_KEY = 'staryak-onboarding-mode';
 
 export const OnboardingModeScreen: React.FC = () => {
   const { profile, setAccountMode } = useAuth();
-  const [selected, setSelected] = useState<AccountMode | null>(
-    isAccountMode(profile?.account_mode) ? profile.account_mode : null
-  );
+  const [selected, setSelected] = useState<AccountMode | null>(() => {
+    if (isAccountMode(profile?.account_mode)) return profile.account_mode;
+    const stored = safeGetItem('local', ONBOARDING_MODE_KEY);
+    return isAccountMode(stored) ? stored : null;
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const busyRef = useRef(false);
+
+  const selectMode = (mode: AccountMode) => {
+    setSelected(mode);
+    safeSetItem('local', ONBOARDING_MODE_KEY, mode);
+  };
 
   const handleConfirm = async () => {
-    if (!selected) return;
+    if (!selected || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -23,11 +35,12 @@ export const OnboardingModeScreen: React.FC = () => {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Auswahl konnte nicht gespeichert werden.');
       setBusy(false);
+      busyRef.current = false;
     }
   };
 
   return (
-    <div className="sse-shell-bg flex min-h-[100dvh] flex-col overflow-y-auto">
+    <div className="sse-shell-bg sy-safe-x flex min-h-[100dvh] flex-col overflow-y-auto">
       <div
         className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center gap-5 px-4 py-8 sm:px-6"
         style={{
@@ -50,7 +63,7 @@ export const OnboardingModeScreen: React.FC = () => {
           </p>
         </div>
 
-        <ModeSelector value={selected} onSelect={setSelected} disabled={busy} />
+        <ModeSelector value={selected} onSelect={selectMode} disabled={busy} />
 
         {error ? <Alert tone="error">{error}</Alert> : null}
 

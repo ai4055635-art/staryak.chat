@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { mapDataError } from '../lib/errors';
 import { ensureRealtimeConnected, onAppResume } from '../lib/appResume';
+import { DEFAULT_TIMEOUT_MS, withTimeout } from '../lib/async';
+import { MESSAGE_MAX, sanitizeMessageBody, unicodeLength } from '../lib/validation';
 import type { ConnectionState, MessageRow, PublicProfile } from '../types';
 
 export interface UseMessagesResult {
@@ -55,9 +57,18 @@ export function useMessages(conversationId: string | null, enabled: boolean): Us
         (id) => id && !knownProfileIds.current.has(id)
       );
       if (missing.length === 0) return;
-      const { data, error: profileError } = await client.rpc('get_public_profiles', {
-        p_ids: missing,
-      });
+      let profileResult: Awaited<ReturnType<typeof client.rpc>>;
+      try {
+        profileResult = await withTimeout(
+          client.rpc('get_public_profiles', {
+            p_ids: missing,
+          }),
+          DEFAULT_TIMEOUT_MS
+        );
+      } catch {
+        return;
+      }
+      const { data, error: profileError } = profileResult;
       if (cancelled || profileError || !data) return;
       const rows = (Array.isArray(data) ? data : [data]) as PublicProfile[];
       if (rows.length === 0) return;
@@ -70,12 +81,15 @@ export function useMessages(conversationId: string | null, enabled: boolean): Us
     };
 
     const fetchLatest = async (limit: number): Promise<MessageRow[]> => {
-      const { data, error: messageError } = await client
-        .from('messages')
-        .select(MESSAGE_COLUMNS)
-        .eq('conversation_id', conversationId)
-        .order('created_at', { ascending: false })
-        .limit(limit);
+      const { data, error: messageError } = await withTimeout(
+        client
+          .from('messages')
+          .select(MESSAGE_COLUMNS)
+          .eq('conversation_id', conversationId)
+          .order('created_at', { ascending: false })
+          .limit(limit),
+        DEFAULT_TIMEOUT_MS
+      );
       if (messageError) throw messageError;
       return ((data ?? []) as MessageRow[]).slice().reverse();
     };
@@ -192,20 +206,25 @@ export function useMessages(conversationId: string | null, enabled: boolean): Us
     async (body: string, senderId: string, ownProfile?: PublicProfile | null) => {
       if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
       if (!conversationId) throw new Error('Kein Chat ausgewählt.');
-      const clean = body.trim();
+      const clean = sanitizeMessageBody(body);
       if (!clean) return;
-      if (clean.length > 4000) throw new Error('Die Nachricht ist zu lang (max. 4000 Zeichen).');
+      if (unicodeLength(body.trim()) > MESSAGE_MAX) {
+        throw new Error('Die Nachricht ist zu lang (max. 4000 Zeichen).');
+      }
 
-      const { data, error: insertError } = await supabase
-        .from('messages')
-        .insert({
-          conversation_id: conversationId,
-          sender_id: senderId,
-          kind: 'text',
-          body: clean,
-        })
-        .select(MESSAGE_COLUMNS)
-        .single();
+      const { data, error: insertError } = await withTimeout(
+        supabase
+          .from('messages')
+          .insert({
+            conversation_id: conversationId,
+            sender_id: senderId,
+            kind: 'text',
+            body: clean,
+          })
+          .select(MESSAGE_COLUMNS)
+          .single(),
+        DEFAULT_TIMEOUT_MS
+      );
       if (insertError) {
         throw new Error(mapDataError(insertError, 'Nachricht konnte nicht gesendet werden.'));
       }

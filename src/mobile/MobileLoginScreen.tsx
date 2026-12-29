@@ -15,6 +15,15 @@ import { mapAuthError, mapDataError } from '../lib/errors';
 import { decryptSessionTokens, parseQrLoginContent } from '../lib/qrCrypto';
 import { QrScanner, type QrScanResult } from '../components/QrScanner';
 import { Alert, ConnectionBanner } from '../components/StateViews';
+import { usePersistentString } from '../hooks/usePersistentString';
+import {
+  isValidEmail,
+  isValidUsername,
+  sanitizeDisplayName,
+  sanitizeUsername,
+  validatePassword,
+  validateRecoveryCode,
+} from '../lib/validation';
 
 interface MobileLoginScreenProps {
   platform?: 'android' | 'ios';
@@ -26,8 +35,11 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [password, setPassword] = useState('');
-  const [displayName, setDisplayName] = useState('');
-  const [username, setUsername] = useState('');
+  const [displayName, setDisplayName] = usePersistentString(
+    'staryak-draft:mobile:display-name',
+    ''
+  );
+  const [username, setUsername] = usePersistentString('staryak-draft:mobile:username', '');
   const [recoveryCode, setRecoveryCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -36,6 +48,7 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
   const [scannerOpen, setScannerOpen] = useState(false);
   const [qrStatus, setQrStatus] = useState<{ ok: boolean | null; text: string } | null>(null);
   const autoProcessedRef = useRef(false);
+  const busyRef = useRef(false);
 
   const processMobileLogin = useCallback(async (raw: string): Promise<QrScanResult> => {
     if (!supabase) return { ok: false, message: 'Supabase ist nicht konfiguriert.' };
@@ -116,38 +129,51 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (busyRef.current) return;
+    const cleanIdentifier = username.trim().toLowerCase();
     if (mode === 'login') {
-      if (!username.trim() || !password) {
-        setError('Bitte gib Benutzername und Passwort ein.');
+      if (!cleanIdentifier || !password) {
+        setError(
+          cleanIdentifier
+            ? 'Bitte gib dein Passwort ein.'
+            : 'Bitte gib deinen Benutzernamen oder deine E-Mail-Adresse ein.'
+        );
         return;
       }
-    } else if (!password) {
-      setError('Bitte gib ein Passwort ein.');
-      return;
+      if (cleanIdentifier.includes('@') && !isValidEmail(cleanIdentifier)) {
+        setError('Bitte gib eine gültige E-Mail-Adresse ein.');
+        return;
+      }
+    } else {
+      const passwordError = validatePassword(password);
+      if (passwordError) {
+        setError(passwordError);
+        return;
+      }
     }
-    if (mode === 'register' && password.length < 6) {
-      setError('Das Passwort muss mindestens 6 Zeichen lang sein.');
-      return;
-    }
-    const cleanUsername = username.trim().toLowerCase();
-    if (mode === 'register' && !/^[a-z0-9_]{3,20}$/.test(cleanUsername)) {
+    const cleanUsername = sanitizeUsername(username);
+    if (mode === 'register' && !isValidUsername(cleanUsername)) {
       setError(
         'Der Benutzername muss 3 bis 20 Zeichen haben und darf nur Kleinbuchstaben, Zahlen und _ enthalten.'
       );
       return;
     }
     const cleanRecoveryCode = recoveryCode.trim().toUpperCase();
-    if (mode === 'register' && (cleanRecoveryCode.length < 8 || cleanRecoveryCode.length > 32)) {
-      setError('Der Wiederherstellungscode muss 8 bis 32 Zeichen haben.');
-      return;
+    if (mode === 'register') {
+      const recoveryError = validateRecoveryCode(cleanRecoveryCode);
+      if (recoveryError) {
+        setError(recoveryError);
+        return;
+      }
     }
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     setInfo(null);
     setQrStatus(null);
     try {
       if (mode === 'login') {
-        await signIn(username, password);
+        await signIn(cleanIdentifier, password);
         void promptPushAfterLogin();
       } else {
         if (supabase) {
@@ -156,12 +182,21 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
             { p_username: cleanUsername }
           );
           if (checkError) throw new Error('Benutzername konnte nicht geprüft werden.');
-          if (available !== true) throw new Error('Dieser Benutzername ist bereits vergeben.');
+          if (available !== true) {
+            throw new Error('Dieser Benutzername ist bereits vergeben. Bitte wähle einen anderen.');
+          }
         }
-        const result = await signUp('', password, displayName, cleanUsername, cleanRecoveryCode);
+        const result = await signUp(
+          '',
+          password,
+          sanitizeDisplayName(displayName),
+          cleanUsername,
+          cleanRecoveryCode
+        );
         if (result.needsEmailConfirmation) {
           setInfo('Konto erstellt. Du kannst dich jetzt anmelden.');
           setMode('login');
+          setUsername(cleanUsername);
           setPassword('');
         } else {
           void promptPushAfterLogin();
@@ -170,6 +205,7 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
     } catch (err) {
       setError(err instanceof Error ? err.message : mapAuthError(err));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -184,7 +220,7 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
   return (
     <div className="sy-mobile-root">
       <div
-        className="sy-mobile-scroll sse-shell-bg"
+        className="sy-mobile-scroll sse-shell-bg sy-safe-x"
         style={{
           paddingTop: 'max(1rem, env(safe-area-inset-top))',
           paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))',
@@ -246,6 +282,7 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
                     <input
                       id="mobile-register-name"
                       autoComplete="name"
+                      dir="auto"
                       value={displayName}
                       onChange={(event) => setDisplayName(event.target.value)}
                       className="sse-input"
@@ -265,10 +302,10 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
                       <input
                         id="mobile-register-username"
                         autoComplete="username"
+                        autoCapitalize="none"
+                        dir="ltr"
                         value={username}
-                        onChange={(event) =>
-                          setUsername(event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))
-                        }
+                        onChange={(event) => setUsername(sanitizeUsername(event.target.value))}
                         className="sse-input pl-8"
                         placeholder="benutzername"
                         maxLength={20}
@@ -292,6 +329,7 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
                     id="mobile-login-username"
                     autoComplete="username"
                     autoCapitalize="none"
+                    dir="auto"
                     value={username}
                     onChange={(event) => setUsername(event.target.value)}
                     className="sse-input"

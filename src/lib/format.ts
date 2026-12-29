@@ -6,13 +6,28 @@ function toDate(value: string | number | Date | null | undefined): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+/**
+ * Kalendertag-Nummer eines lokalen Datums. Über UTC gerechnet, damit
+ * Sommer-/Winterzeit (23 h / 25 h Tage) die Tagesdifferenz nicht verfälscht.
+ * Die Anzeige bleibt lokal; gespeichert wird in UTC.
+ */
+function localDayNumber(date: Date): number {
+  return Math.floor(
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000
+  );
+}
+
+function daysBetween(from: Date, to: Date): number {
+  return localDayNumber(to) - localDayNumber(from);
+}
+
 export function initialsFromName(name: string | null | undefined, fallback = 'SY'): string {
   const clean = (name || '').trim();
   if (!clean) return fallback;
   const parts = clean.split(/\s+/).filter(Boolean);
   const letters = parts
     .slice(0, 2)
-    .map((part) => part[0] || '')
+    .map((part) => Array.from(part)[0] || '')
     .join('')
     .toUpperCase();
   return letters || fallback;
@@ -36,16 +51,10 @@ export function formatDateTime(value: string | number | Date | null | undefined)
   return `${formatDate(date)}, ${formatTime(date)}`;
 }
 
-function startOfDay(date: Date): number {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-}
-
 export function formatDayLabel(value: string | number | Date | null | undefined): string {
   const date = toDate(value);
   if (!date) return '';
-  const today = startOfDay(new Date());
-  const day = startOfDay(date);
-  const diffDays = Math.round((today - day) / 86_400_000);
+  const diffDays = daysBetween(date, new Date());
   if (diffDays === 0) return 'Heute';
   if (diffDays === 1) return 'Gestern';
   return formatDate(date);
@@ -54,9 +63,7 @@ export function formatDayLabel(value: string | number | Date | null | undefined)
 export function formatListTime(value: string | number | Date | null | undefined): string {
   const date = toDate(value);
   if (!date) return '';
-  const today = startOfDay(new Date());
-  const day = startOfDay(date);
-  const diffDays = Math.round((today - day) / 86_400_000);
+  const diffDays = daysBetween(date, new Date());
   if (diffDays === 0) return formatTime(date);
   if (diffDays === 1) return 'Gestern';
   return `${pad(date.getDate())}.${pad(date.getMonth() + 1)}.`;
@@ -66,6 +73,7 @@ export function formatRelative(value: string | number | Date | null | undefined)
   const date = toDate(value);
   if (!date) return 'Unbekannt';
   const diffMs = Date.now() - date.getTime();
+  if (!Number.isFinite(diffMs)) return 'Unbekannt';
   if (diffMs < 0) return 'Gerade eben';
   const minutes = Math.floor(diffMs / 60_000);
   if (minutes < 1) return 'Gerade eben';
@@ -78,7 +86,8 @@ export function formatRelative(value: string | number | Date | null | undefined)
 }
 
 export function formatCountdown(ms: number): string {
-  const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
+  const safe = Number.isFinite(ms) ? ms : 0;
+  const totalSeconds = Math.max(0, Math.ceil(safe / 1000));
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${minutes}:${pad(seconds)}`;

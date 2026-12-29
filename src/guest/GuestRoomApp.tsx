@@ -17,6 +17,9 @@ import { Avatar } from '../components/Avatar';
 import { Logo } from '../components/Logo';
 import { GuestRegistrationBanner } from '../components/GuestRegistrationBanner';
 import { Alert, EmptyState, ErrorState, LoadingState } from '../components/StateViews';
+import { useNetworkStatus } from '../hooks/useNetworkStatus';
+import { usePersistentString } from '../hooks/usePersistentString';
+import { MESSAGE_MAX, sanitizeGuestName, unicodeLength } from '../lib/validation';
 
 interface GuestRoomAppProps {
   token: string;
@@ -38,17 +41,20 @@ const GuestJoinScreen: React.FC<{
   token: string;
   onJoined: (session: GuestSession) => void;
 }> = ({ token, onJoined }) => {
-  const [name, setName] = useState('');
+  const [name, setName] = usePersistentString(`staryak-draft:guest-name:${token}`, '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const busyRef = useRef(false);
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    const clean = name.trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (busyRef.current) return;
+    const clean = sanitizeGuestName(name);
     if (!clean) {
       setError('Bitte gib einen Spitznamen ein.');
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -57,6 +63,7 @@ const GuestJoinScreen: React.FC<{
     } catch (err) {
       setError(guestErrorMessage(err, 'Der Gast-Raum konnte nicht geöffnet werden.'));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -93,6 +100,7 @@ const GuestJoinScreen: React.FC<{
               </label>
               <input
                 id="guest-display-name"
+                dir="auto"
                 value={name}
                 onChange={(event) => setName(event.target.value)}
                 className="sse-input"
@@ -130,7 +138,9 @@ const GuestRoomView: React.FC<{ token: string; session: GuestSession }> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [inactive, setInactive] = useState<string | null>(null);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = usePersistentString(`staryak-draft:guest-chat:${token}`, '');
+  const online = useNetworkStatus();
+  const sendingRef = useRef(false);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [sentCount, setSentCount] = useState(0);
@@ -208,7 +218,12 @@ const GuestRoomView: React.FC<{ token: string; session: GuestSession }> = ({
 
   const handleSend = async () => {
     const text = draft.trim();
-    if (!text || sending || inactive) return;
+    if (!text || sendingRef.current || sending || inactive) return;
+    if (!online) {
+      setSendError('Du bist offline. Bitte prüfe deine Internetverbindung und versuche es erneut.');
+      return;
+    }
+    sendingRef.current = true;
     setSending(true);
     setSendError(null);
     try {
@@ -234,6 +249,7 @@ const GuestRoomView: React.FC<{ token: string; session: GuestSession }> = ({
         setSendError(message);
       }
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   };
@@ -293,10 +309,10 @@ const GuestRoomView: React.FC<{ token: string; session: GuestSession }> = ({
   const roomTitle = room?.roomTitle || 'Privater Chat';
   const displayName = room?.displayName || session.displayName;
   const messages = room?.messages ?? [];
-  const canSend = draft.trim().length > 0 && !sending;
+  const canSend = draft.trim().length > 0 && !sending && online;
 
   return (
-    <div className="sse-shell-bg flex h-[100dvh] flex-col overflow-hidden">
+    <div className="sse-shell-bg sy-safe-x flex h-[100dvh] flex-col overflow-hidden">
       <header
         className="shrink-0 border-b border-line bg-panel/80 px-4 pb-3 backdrop-blur"
         style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
@@ -380,12 +396,15 @@ const GuestRoomView: React.FC<{ token: string; session: GuestSession }> = ({
                           }`}
                         >
                           {!mine ? (
-                            <p className="mb-0.5 text-[11px] font-bold text-brand-soft">
+                            <p className="sy-text-safe mb-0.5 text-[11px] font-bold text-brand-soft" dir="auto">
                               {senderName}
                               {message.guest_name && !message.sender_id ? ' (Gast)' : ''}
                             </p>
                           ) : null}
-                          <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">
+                          <p
+                            className="sy-text-safe whitespace-pre-wrap break-words text-[15px] leading-relaxed"
+                            dir="auto"
+                          >
                             {message.body}
                           </p>
                           <p
@@ -417,6 +436,11 @@ const GuestRoomView: React.FC<{ token: string; session: GuestSession }> = ({
                 {sendError}
               </div>
             ) : null}
+            {unicodeLength(draft) > MESSAGE_MAX - 400 ? (
+              <p className="mb-1 text-right text-[11px] text-mist" aria-live="polite">
+                {unicodeLength(draft)}/{MESSAGE_MAX} Zeichen
+              </p>
+            ) : null}
             <form
               onSubmit={(event) => {
                 event.preventDefault();
@@ -432,10 +456,11 @@ const GuestRoomView: React.FC<{ token: string; session: GuestSession }> = ({
                 onFocus={() => window.setTimeout(() => scrollToBottom(false), 250)}
                 placeholder={`Nachricht an ${roomTitle}…`}
                 rows={1}
-                maxLength={4000}
+                maxLength={MESSAGE_MAX}
+                dir="auto"
                 enterKeyHint="send"
                 aria-label="Nachricht schreiben"
-                className="sse-input max-h-[120px] min-h-[48px] flex-1 resize-none rounded-[1.5rem] py-3 leading-snug"
+                className="sse-input sy-text-safe max-h-[120px] min-h-[48px] min-w-0 flex-1 resize-none rounded-[1.5rem] py-3 leading-snug"
               />
               <button
                 type="submit"

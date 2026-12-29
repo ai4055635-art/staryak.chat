@@ -1,3 +1,5 @@
+import { isTimeoutError } from './async.ts';
+
 interface ErrorLike {
   code?: string;
   message?: string;
@@ -24,11 +26,27 @@ export function isOfflineError(error: unknown): boolean {
   );
 }
 
+function isDuplicateConflict(error: unknown): boolean {
+  const e = (error || {}) as ErrorLike;
+  const code = String(e.code || '');
+  const text = getText(error).toLowerCase();
+  return (
+    code === '23505' ||
+    text.includes('duplicate key') ||
+    text.includes('unique constraint') ||
+    text.includes('already been registered') ||
+    text.includes('already registered')
+  );
+}
+
 export function mapAuthError(error: unknown): string {
   const e = (error || {}) as ErrorLike;
   const code = String(e.code || '').toLowerCase();
   const text = getText(error).toLowerCase();
 
+  if (isTimeoutError(error)) {
+    return 'Die Anmeldung hat zu lange gedauert. Bitte prüfe deine Internetverbindung und versuche es erneut.';
+  }
   if (
     code === 'invalid_credentials' ||
     code === 'invalid_grant' ||
@@ -43,9 +61,13 @@ export function mapAuthError(error: unknown): string {
     code === 'user_already_exists' ||
     code === 'email_exists' ||
     text.includes('already registered') ||
-    text.includes('already been registered')
+    text.includes('already been registered') ||
+    text.includes('database error saving new user')
   ) {
-    return 'Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an.';
+    if (text.includes('username') || text.includes('profiles')) {
+      return 'Dieser Benutzername ist bereits vergeben. Bitte wähle einen anderen.';
+    }
+    return 'Diese E-Mail-Adresse oder dieser Benutzername ist bereits registriert. Melde dich stattdessen an.';
   }
   if (code === 'weak_password' || text.includes('password should be at least')) {
     return 'Das Passwort ist zu schwach. Bitte nutze mindestens 6 Zeichen.';
@@ -84,6 +106,9 @@ export function mapDataError(error: unknown, fallback = 'Daten konnten nicht gel
   const code = String(e.code || '');
   const text = getText(error).toLowerCase();
 
+  if (isTimeoutError(error)) {
+    return 'Die Anfrage hat zu lange gedauert. Bitte prüfe deine Verbindung und versuche es erneut.';
+  }
   if (isOfflineError(error)) {
     return 'Keine Verbindung zu Supabase. Bitte prüfe deine Internetverbindung.';
   }
@@ -100,7 +125,10 @@ export function mapDataError(error: unknown, fallback = 'Daten konnten nicht gel
   if (code === '23514' || code === '23502' || code === '22001') {
     return 'Die Eingabe ist ungültig oder zu lang.';
   }
-  if (code === '23505') {
+  if (isDuplicateConflict(error)) {
+    if (text.includes('username')) {
+      return 'Dieser Benutzername ist bereits vergeben. Bitte wähle einen anderen.';
+    }
     return 'Dieser Eintrag existiert bereits.';
   }
   if (code === 'PGRST301' || code === 'PGRST303' || text.includes('jwt expired')) {

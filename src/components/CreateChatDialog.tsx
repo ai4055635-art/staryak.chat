@@ -1,6 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, Lock, X } from 'lucide-react';
 import { Alert } from './StateViews';
+import {
+  isValidUsername,
+  sanitizeGroupTitle,
+  sanitizeUsername,
+} from '../lib/validation';
 
 interface CreateChatDialogProps {
   open: boolean;
@@ -12,7 +17,6 @@ interface CreateChatDialogProps {
 
 type Mode = 'direct' | 'group';
 
-const USERNAME_PATTERN = /^[a-z0-9_]{3,20}$/;
 
 export const CreateChatDialog: React.FC<CreateChatDialogProps> = ({
   open,
@@ -27,6 +31,7 @@ export const CreateChatDialog: React.FC<CreateChatDialogProps> = ({
   const [members, setMembers] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     if (open) {
@@ -43,51 +48,59 @@ export const CreateChatDialog: React.FC<CreateChatDialogProps> = ({
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (submittingRef.current) return;
     setError(null);
+    let cleanTitle = '';
+    const names: string[] = [];
+    if (mode === 'direct') {
+      const clean = sanitizeUsername(username);
+      if (!isValidUsername(clean)) {
+        setError('Bitte gib einen gültigen Benutzernamen ein (3–20 Zeichen: Kleinbuchstaben, Zahlen, _).');
+        return;
+      }
+      names.push(clean);
+    } else {
+      cleanTitle = sanitizeGroupTitle(title);
+      if (!cleanTitle) {
+        setError('Bitte gib einen Namen für die Gruppe ein.');
+        return;
+      }
+      const parsed = Array.from(
+        new Set(
+          members
+            .split(/[\s,;]+/)
+            .map((value) => sanitizeUsername(value))
+            .filter(Boolean)
+        )
+      );
+      if (parsed.length === 0) {
+        setError('Füge mindestens eine Person über ihren Benutzernamen hinzu.');
+        return;
+      }
+      if (parsed.length > 50) {
+        setError('Eine Gruppe kann hier maximal 50 Personen auf einmal hinzufügen.');
+        return;
+      }
+      const invalid = parsed.find((value) => !isValidUsername(value));
+      if (invalid) {
+        setError(`Ungültiger Benutzername: ${invalid} (3–20 Zeichen: Kleinbuchstaben, Zahlen, _).`);
+        return;
+      }
+      names.push(...parsed);
+    }
+    submittingRef.current = true;
     setBusy(true);
     try {
-      if (mode === 'direct') {
-        const clean = username.trim().toLowerCase();
-        if (!USERNAME_PATTERN.test(clean)) {
-          setError('Bitte gib einen gültigen Benutzernamen ein (3–20 Zeichen: Kleinbuchstaben, Zahlen, _).');
-          return;
-        }
-        const chatId = await onStartDirect(clean);
-        onCreated(chatId);
-        onClose();
-      } else {
-        if (!title.trim()) {
-          setError('Bitte gib einen Namen für die Gruppe ein.');
-          return;
-        }
-        const names = Array.from(
-          new Set(
-            members
-              .split(/[\s,;]+/)
-              .map((value) => value.trim().replace(/^@/, '').toLowerCase())
-              .filter(Boolean)
-          )
-        );
-        if (names.length === 0) {
-          setError('Füge mindestens eine Person über ihren Benutzernamen hinzu.');
-          return;
-        }
-        if (names.length > 50) {
-          setError('Eine Gruppe kann hier maximal 50 Personen auf einmal hinzufügen.');
-          return;
-        }
-        const invalid = names.find((value) => !USERNAME_PATTERN.test(value));
-        if (invalid) {
-          setError(`Ungültiger Benutzername: ${invalid} (3–20 Zeichen: Kleinbuchstaben, Zahlen, _).`);
-          return;
-        }
-        const chatId = await onCreateGroup(title.trim(), names);
-        onCreated(chatId);
-        onClose();
-      }
+      const chatId =
+        mode === 'direct'
+          ? await onStartDirect(names[0])
+          : await onCreateGroup(cleanTitle, names);
+      onCreated(chatId);
+      onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Chat konnte nicht erstellt werden.');
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   };
@@ -111,7 +124,7 @@ export const CreateChatDialog: React.FC<CreateChatDialogProps> = ({
     >
       <form
         onSubmit={handleSubmit}
-        className="sse-card sy-safe-bottom w-full max-w-md p-5 sm:p-6"
+        className="sse-card sy-safe-bottom sse-scroll max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto p-5 sm:p-6"
         style={{ marginBottom: 'env(safe-area-inset-bottom)' }}
       >
         <div className="mb-4 flex items-center justify-between gap-3">
@@ -192,6 +205,7 @@ export const CreateChatDialog: React.FC<CreateChatDialogProps> = ({
                 </label>
                 <input
                   id="new-group-title"
+                  dir="auto"
                   value={title}
                   onChange={(event) => setTitle(event.target.value)}
                   className="sse-input"
@@ -207,6 +221,7 @@ export const CreateChatDialog: React.FC<CreateChatDialogProps> = ({
                 </label>
                 <textarea
                   id="new-group-members"
+                  dir="auto"
                   value={members}
                   onChange={(event) => setMembers(event.target.value)}
                   className="sse-input resize-none"

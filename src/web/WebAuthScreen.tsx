@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Eye,
   EyeOff,
@@ -17,6 +17,15 @@ import { promptPushAfterLogin } from '../lib/push';
 import { Logo } from '../components/Logo';
 import { QrLoginPanel } from '../components/QrLoginPanel';
 import { Alert, ConfigMissingState, ConnectionBanner } from '../components/StateViews';
+import { usePersistentString } from '../hooks/usePersistentString';
+import {
+  isValidEmail,
+  isValidUsername,
+  sanitizeDisplayName,
+  sanitizeUsername,
+  validatePassword,
+  validateRecoveryCode,
+} from '../lib/validation';
 
 type AuthTab = 'login' | 'register' | 'qr';
 
@@ -30,23 +39,34 @@ export const WebAuthScreen: React.FC = () => {
     return params.get('register') === '1' ? 'register' : 'login';
   });
   const [email, setEmail] = useState('');
-  const [loginUsername, setLoginUsername] = useState('');
+  // Eingaben (ohne Passwörter) über Rotation/Reload hinweg erhalten.
+  const [loginUsername, setLoginUsername] = usePersistentString(
+    'staryak-draft:auth:login-username',
+    ''
+  );
   const [password, setPassword] = useState('');
-  const [displayName, setDisplayName] = useState(() => {
-    if (typeof window === 'undefined') return '';
-    const params = new URLSearchParams(window.location.search);
-    return (params.get('name') || '').slice(0, 60);
-  });
-  const [username, setUsername] = useState('');
+  const [displayName, setDisplayName] = usePersistentString(
+    'staryak-draft:auth:display-name',
+    (() => {
+      if (typeof window === 'undefined') return '';
+      const params = new URLSearchParams(window.location.search);
+      return sanitizeDisplayName(params.get('name') || '');
+    })()
+  );
+  const [username, setUsername] = usePersistentString('staryak-draft:auth:username', '');
   const [showPassword, setShowPassword] = useState(false);
   const [recoveryCode, setRecoveryCode] = useState('');
-  const [resetUsername, setResetUsername] = useState('');
+  const [resetUsername, setResetUsername] = usePersistentString(
+    'staryak-draft:auth:reset-username',
+    ''
+  );
   const [resetCode, setResetCode] = useState('');
   const [resetNewPassword, setResetNewPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [resetMode, setResetMode] = useState(false);
+  const busyRef = useRef(false);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.location.hash) return;
@@ -69,45 +89,57 @@ export const WebAuthScreen: React.FC = () => {
 
   const handleLogin = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!loginUsername.trim() || !password) {
-      setError('Bitte gib Benutzername und Passwort ein.');
+    if (busyRef.current) return;
+    const cleanIdentifier = loginUsername.trim().toLowerCase();
+    if (!cleanIdentifier || !password) {
+      setError(
+        cleanIdentifier
+          ? 'Bitte gib dein Passwort ein.'
+          : 'Bitte gib deinen Benutzernamen oder deine E-Mail-Adresse ein.'
+      );
       return;
     }
+    if (cleanIdentifier.includes('@') && !isValidEmail(cleanIdentifier)) {
+      setError('Bitte gib eine gültige E-Mail-Adresse ein.');
+      return;
+    }
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     setInfo(null);
     try {
-      await signIn(loginUsername, password);
+      await signIn(cleanIdentifier, password);
       void promptPushAfterLogin();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Anmeldung fehlgeschlagen.');
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
 
   const handleRegister = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!password) {
-      setError('Bitte gib ein Passwort ein.');
+    if (busyRef.current) return;
+    const passwordError = validatePassword(password);
+    if (passwordError) {
+      setError(passwordError);
       return;
     }
-    if (password.length < 6) {
-      setError('Das Passwort muss mindestens 6 Zeichen lang sein.');
-      return;
-    }
-    const cleanUsername = username.trim().toLowerCase();
-    if (!/^[a-z0-9_]{3,20}$/.test(cleanUsername)) {
+    const cleanUsername = sanitizeUsername(username);
+    if (!isValidUsername(cleanUsername)) {
       setError(
         'Der Benutzername muss 3 bis 20 Zeichen haben und darf nur Kleinbuchstaben, Zahlen und _ enthalten.'
       );
       return;
     }
     const cleanRecoveryCode = recoveryCode.trim().toUpperCase();
-    if (cleanRecoveryCode.length < 8 || cleanRecoveryCode.length > 32) {
-      setError('Der Wiederherstellungscode muss 8 bis 32 Zeichen haben.');
+    const recoveryError = validateRecoveryCode(cleanRecoveryCode);
+    if (recoveryError) {
+      setError(recoveryError);
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     setInfo(null);
@@ -119,13 +151,21 @@ export const WebAuthScreen: React.FC = () => {
         );
         if (checkError) throw new Error('Benutzername konnte nicht geprüft werden.');
         if (available !== true) {
-          throw new Error('Dieser Benutzername ist bereits vergeben.');
+          throw new Error('Dieser Benutzername ist bereits vergeben. Bitte wähle einen anderen.');
         }
       }
-      const result = await signUp('', password, displayName, cleanUsername, cleanRecoveryCode);
+      const result = await signUp(
+        '',
+        password,
+        sanitizeDisplayName(displayName),
+        cleanUsername,
+        cleanRecoveryCode
+      );
       if (result.needsEmailConfirmation) {
         setInfo('Konto erstellt. Du kannst dich jetzt anmelden.');
         setTab('login');
+        setLoginUsername(cleanUsername);
+        setUsername('');
         setPassword('');
       } else {
         void promptPushAfterLogin();
@@ -133,41 +173,53 @@ export const WebAuthScreen: React.FC = () => {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Registrierung fehlgeschlagen.');
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
 
   const handleReset = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!email.trim()) {
+    if (busyRef.current) return;
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
       setError('Bitte gib deine E-Mail-Adresse ein.');
       return;
     }
+    if (!isValidEmail(cleanEmail)) {
+      setError('Bitte gib eine gültige E-Mail-Adresse ein, z. B. name@domain.de.');
+      return;
+    }
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     setInfo(null);
     try {
-      await requestPasswordReset(email);
+      await requestPasswordReset(cleanEmail);
       setInfo(
         'Wenn ein Konto für diese E-Mail-Adresse existiert, senden wir dir einen Link zum Zurücksetzen des Passworts.'
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Link konnte nicht gesendet werden.');
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
 
   const handleCodeReset = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!resetUsername.trim() || !resetCode.trim() || !resetNewPassword) {
+    if (busyRef.current) return;
+    if (!sanitizeUsername(resetUsername) || !resetCode.trim() || !resetNewPassword) {
       setError('Bitte gib Benutzername, Wiederherstellungscode und neues Passwort ein.');
       return;
     }
-    if (resetNewPassword.length < 6) {
-      setError('Das Passwort muss mindestens 6 Zeichen lang sein.');
+    const passwordError = validatePassword(resetNewPassword);
+    if (passwordError) {
+      setError(passwordError);
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     setInfo(null);
@@ -175,14 +227,17 @@ export const WebAuthScreen: React.FC = () => {
       await resetPasswordWithCode(resetUsername, resetCode, resetNewPassword);
       setTab('login');
       setResetMode(false);
+      setLoginUsername(sanitizeUsername(resetUsername));
       setPassword('');
       setResetUsername('');
       setResetCode('');
       setResetNewPassword('');
+      setRecoveryCode('');
       setInfo('Passwort wurde geändert. Du kannst dich jetzt mit dem neuen Passwort anmelden.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Passwort konnte nicht zurückgesetzt werden.');
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -195,7 +250,7 @@ export const WebAuthScreen: React.FC = () => {
     }`;
 
   return (
-    <div className="sse-shell-bg flex min-h-[100dvh] flex-col">
+    <div className="sse-shell-bg sy-safe-x flex min-h-[100dvh] flex-col">
       <header className="mx-auto flex w-full max-w-6xl items-center justify-between px-4 pb-2 pt-[max(1rem,env(safe-area-inset-top))] sm:px-6">
         <Logo />
         <span className="sse-badge hidden sm:inline-flex">www.staryak.chat</span>
@@ -293,6 +348,7 @@ export const WebAuthScreen: React.FC = () => {
                     type="email"
                     autoComplete="email"
                     inputMode="email"
+                    dir="ltr"
                     value={email}
                     onChange={(event) => setEmail(event.target.value)}
                     className="sse-input"
@@ -401,11 +457,12 @@ export const WebAuthScreen: React.FC = () => {
                   <label className="sse-input-label" htmlFor="login-username">
                     Benutzername
                   </label>
-                  <input
-                    id="login-username"
-                    autoComplete="username"
-                    autoCapitalize="none"
-                    value={loginUsername}
+                                      <input
+                      id="login-username"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      dir="auto"
+                      value={loginUsername}
                     onChange={(event) => setLoginUsername(event.target.value)}
                     className="sse-input"
                     placeholder="benutzername"
@@ -481,6 +538,7 @@ export const WebAuthScreen: React.FC = () => {
                 <input
                   id="register-name"
                   autoComplete="name"
+                  dir="auto"
                   value={displayName}
                   onChange={(event) => setDisplayName(event.target.value)}
                   className="sse-input"
@@ -500,10 +558,10 @@ export const WebAuthScreen: React.FC = () => {
                   <input
                     id="register-username"
                     autoComplete="username"
+                    autoCapitalize="none"
+                    dir="ltr"
                     value={username}
-                    onChange={(event) =>
-                      setUsername(event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))
-                    }
+                    onChange={(event) => setUsername(sanitizeUsername(event.target.value))}
                     className="sse-input pl-8"
                     placeholder="benutzername"
                     maxLength={20}

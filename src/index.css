@@ -52,6 +52,11 @@
     height: 100%;
   }
 
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
   body {
     margin: 0;
     font-family: var(--font-sans);
@@ -60,6 +65,19 @@
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
     overscroll-behavior: none;
+    overflow-wrap: break-word;
+  }
+
+  img,
+  video {
+    max-width: 100%;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  [role='button']:focus-visible {
+    outline: 2px solid var(--sse-accent-soft);
+    outline-offset: 2px;
   }
 
   button,
@@ -102,15 +120,19 @@
     justify-content: center;
     gap: 0.5rem;
     min-height: 44px;
+    max-width: 100%;
+    min-width: 0;
     padding: 0 1.25rem;
     border-radius: var(--sse-radius-pill);
     border: 1px solid transparent;
     font-family: inherit;
     font-size: 0.92rem;
     font-weight: 700;
-    line-height: 1.1;
+    line-height: 1.25;
+    text-align: center;
     text-decoration: none;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
     cursor: pointer;
     transition:
       background-color 0.16s ease,
@@ -195,7 +217,10 @@
   .sse-input {
     display: block;
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
     min-height: 48px;
+    overflow-wrap: anywhere;
     padding: 0.72rem 1rem;
     border-radius: 1rem;
     border: 1px solid var(--sse-border);
@@ -325,6 +350,20 @@
     background: var(--sse-bg);
     color: var(--sse-text);
     overscroll-behavior: none;
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+
+  /* Schutz gegen seitliche Notch-/Fold-Ausschnitte im Splitscreen. */
+  .sy-safe-x {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+
+  /* Lange Namen, Emojis, URLs und RTL-Text ohne Layout-Überlauf. */
+  .sy-text-safe {
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   .sy-mobile-scroll {
@@ -349,6 +388,14 @@
   }
 }
 
+/* Landscape auf kleinen Geräten / Foldables: Inhalte bleiben scrollbar. */
+@media (max-height: 480px) {
+  .sy-mobile-root,
+  .sse-shell-bg {
+    overflow-y: auto;
+  }
+}
+
 @keyframes sse-shimmer {
   0% {
     background-position: 200% 0;
@@ -364,5 +411,26 @@
   *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* Hoher Kontrast (Systemeinstellung): nur Lesbarkeit stärken, Farbwelt bleibt. */
+@media (prefers-contrast: more) {
+  :root {
+    --sse-muted: #d6d2ec;
+    --sse-border: rgba(155, 138, 255, 0.4);
+  }
+
+  .sse-input::placeholder {
+    color: rgba(214, 210, 236, 0.85);
+  }
+
+  .sse-input {
+    border-color: rgba(155, 138, 255, 0.45);
+  }
+
+  .sse-card,
+  .sse-alert {
+    border-width: 1.5px;
   }
 }

@@ -257,6 +257,7 @@ export const QrScanner: React.FC<QrScannerProps> = ({
         setCameraError(
           'Die Kamera ist nur über eine sichere HTTPS-Verbindung verfügbar. Du kannst den Code manuell eingeben.'
         );
+        setShowManual(true);
         setPhase('camera-error');
         return;
       }
@@ -275,6 +276,7 @@ export const QrScanner: React.FC<QrScannerProps> = ({
             setCameraError(
               'Die Kamera wurde beendet, zum Beispiel durch eine andere App. Tippe auf „Erneut scannen“.'
             );
+            setShowManual(true);
             setPhase('camera-error');
           });
         });
@@ -312,6 +314,7 @@ export const QrScanner: React.FC<QrScannerProps> = ({
           setCameraError(
             'Die Kameravorschau konnte nicht gestartet werden. Tippe auf „Erneut scannen“ oder gib den Code manuell ein.'
           );
+          setShowManual(true);
           setPhase('camera-error');
         }, 10_000);
 
@@ -320,6 +323,7 @@ export const QrScanner: React.FC<QrScannerProps> = ({
         if (cancelled) return;
         stopCamera();
         setCameraError(cameraErrorMessage(error));
+        setShowManual(true);
         setPhase('camera-error');
       }
     };
@@ -370,7 +374,7 @@ export const QrScanner: React.FC<QrScannerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-night/95 backdrop-blur-md"
+      className="sy-safe-x fixed inset-0 z-50 flex flex-col bg-night/95 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -479,7 +483,9 @@ export const QrScanner: React.FC<QrScannerProps> = ({
                 value={manualValue}
                 onChange={(event) => setManualValue(event.target.value)}
                 rows={2}
-                className="sse-input resize-none text-sm"
+                dir="auto"
+                maxLength={2000}
+                className="sse-input sy-text-safe resize-none text-sm"
                 placeholder="QR-Code-Inhalt hier einfügen"
                 autoFocus
               />
