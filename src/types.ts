@@ -31,6 +31,17 @@ export interface MessageRow {
   created_at: string;
 }
 
+/** Eigene Nachricht, die noch gesendet wird oder nicht gesendet werden konnte. */
+export interface OutgoingMessage {
+  localId: string;
+  conversationId: string;
+  senderId: string;
+  body: string;
+  created_at: string;
+  status: 'sending' | 'failed';
+  error: string | null;
+}
+
 export interface PublicProfile {
   id: string;
   display_name: string;

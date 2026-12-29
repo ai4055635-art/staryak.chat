@@ -209,7 +209,7 @@ export const ConnectionBanner: React.FC<ConnectionBannerProps> = ({
       <span className="min-w-0 flex-1">
         {offline
           ? 'Offline – keine Internetverbindung. Nachrichten werden erst nach dem Verbinden gesendet.'
-          : 'Verbindung zu Supabase unterbrochen – die App verbindet sich automatisch neu.'}
+          : 'Verbindung unterbrochen. Die App verbindet sich automatisch neu.'}
       </span>
       {onRetry ? (
         <button

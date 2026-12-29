@@ -1,310 +1,108 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { MessageCircle, UserRound, type LucideIcon } from 'lucide-react';
-import { useAuth } from '../state/AuthContext';
-import { useChats } from '../hooks/useChats';
-import { useNetworkStatus } from '../hooks/useNetworkStatus';
-import { promptPushAfterLogin, syncPushSubscription } from '../lib/push';
-import { onAppResume } from '../lib/appResume';
-import {
-  claimPendingGuestRoom,
-  clearPendingClaim,
-  loadPendingClaim,
-} from '../lib/guest';
-import { Avatar } from '../components/Avatar';
+import React, { useEffect } from 'react';
+import { useChatSession } from '../hooks/useChatSession';
 import { ChatList } from '../components/ChatList';
+import { ChatShell } from '../components/ChatShell';
 import { ChatThread } from '../components/ChatThread';
 import { CreateChatDialog } from '../components/CreateChatDialog';
 import { OnboardingModeScreen } from '../components/OnboardingModeScreen';
 import { ProfilePanel } from '../components/ProfilePanel';
-import {
-  ConfigMissingState,
-  ConnectionBadge,
-  ConnectionBanner,
-  LoadingState,
-} from '../components/StateViews';
+import { ConfigMissingState, LoadingState } from '../components/StateViews';
 import { MobileLoginScreen } from './MobileLoginScreen';
-
-type MobileTab = 'chats' | 'profile';
 
 interface MobileHistoryState {
   staryakMobileChat?: string;
 }
 
-interface MobileAndroidAppProps {
-  platform?: 'android' | 'ios';
-}
+const historyChat = () => (window.history.state as MobileHistoryState | null)?.staryakMobileChat;
 
-export const MobileAndroidApp: React.FC<MobileAndroidAppProps> = ({ platform = 'android' }) => {
-  const { status, user, profile, profileLoading } = useAuth();
-  const online = useNetworkStatus();
-  const authenticated = status === 'authenticated' && Boolean(user);
+export const MobileAndroidApp: React.FC<{ platform?: 'android' | 'ios' }> = ({ platform = 'android' }) => {
+  const s = useChatSession();
+  const { authenticated, selectedChat, setSelectedChatId } = s;
+  const openId = selectedChat?.id ?? null;
 
-  const {
-    chats,
-    loading,
-    error,
-    connection,
-    reload,
-    startDirect,
-    createGroup,
-  } = useChats(authenticated);
-
-  const [activeTab, setActiveTab] = useState<MobileTab>('chats');
-  const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
-  const [showCreate, setShowCreate] = useState(false);
-  const [pendingChatId, setPendingChatId] = useState<string | null>(null);
-  const claimBusyRef = useRef(false);
-
-  const mode = profile?.account_mode ?? null;
-
-  const navItems = useMemo<Array<{ id: MobileTab; label: string; icon: LucideIcon }>>(
-    () => [
-      { id: 'chats', label: 'Chats', icon: MessageCircle },
-      { id: 'profile', label: 'Profil', icon: UserRound },
-    ],
-    []
-  );
-
+  // Die Zurück-Taste schließt den offenen Chat statt der App.
   useEffect(() => {
     const onPopState = () => {
-      setSelectedChatId(null);
+      if (!historyChat()) setSelectedChatId(null);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [setSelectedChatId]);
+
+  useEffect(() => {
+    if (!openId || historyChat() === openId) return;
+    const state: MobileHistoryState = { staryakMobileChat: openId };
+    if (historyChat()) window.history.replaceState(state, '');
+    else window.history.pushState(state, '');
+  }, [openId]);
 
   useEffect(() => {
     if (authenticated && window.location.search.includes('qr=')) {
-      try {
-        window.history.replaceState({}, '', window.location.pathname);
-      } catch {
-        // ignore
-      }
+      window.history.replaceState({}, '', window.location.pathname);
     }
   }, [authenticated]);
 
-  useEffect(() => {
-    if (!authenticated || !user) return;
-    void promptPushAfterLogin();
-    return onAppResume(() => {
-      void syncPushSubscription();
-    });
-  }, [authenticated, user]);
-
-  // Nach Registrierung/Anmeldung den Gast-Raum übernehmen und öffnen.
-  useEffect(() => {
-    if (!authenticated || !user || !profile) return;
-    if (claimBusyRef.current || !loadPendingClaim()) return;
-    claimBusyRef.current = true;
-    void (async () => {
-      try {
-        const conversationId = await claimPendingGuestRoom();
-        if (conversationId) setPendingChatId(conversationId);
-      } catch {
-        clearPendingClaim();
-      } finally {
-        claimBusyRef.current = false;
-        reload();
-      }
-    })();
-  }, [authenticated, user, profile, reload]);
-
-  useEffect(() => {
-    if (!pendingChatId || loading) return;
-    if (!chats.some((chat) => chat.id === pendingChatId)) return;
-    setSelectedChatId(pendingChatId);
-    setActiveTab('chats');
-    setPendingChatId(null);
-  }, [pendingChatId, chats, loading]);
-
-  // Push-Benachrichtigungen öffnen den Chat über /?chat=<id>.
-  useEffect(() => {
-    if (!authenticated || !user || loading || chats.length === 0) return;
-    let target: string | null = null;
-    try {
-      target = new URLSearchParams(window.location.search).get('chat');
-    } catch {
-      target = null;
-    }
-    if (!target || !chats.some((chat) => chat.id === target)) return;
-    if (selectedChatId !== target) setSelectedChatId(target);
-    setActiveTab('chats');
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.delete('chat');
-      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
-    } catch {
-      // Chat ist trotzdem geöffnet.
-    }
-  }, [authenticated, user, chats, loading, selectedChatId]);
-
-  if (status === 'unconfigured') return <ConfigMissingState />;
-  if (status === 'loading' || (authenticated && profileLoading && !profile)) {
+  if (s.status === 'unconfigured') return <ConfigMissingState />;
+  if (s.status === 'loading' || (authenticated && s.profileLoading && !s.profile)) {
     return (
-      <div className="sy-mobile-root sse-shell-bg sy-safe-x">
+      <div className="sy-mobile-root sse-shell-bg">
         <LoadingState label="Sitzung wird geprüft…" className="m-auto" />
       </div>
     );
   }
-  if (!authenticated || !user) return <MobileLoginScreen platform={platform} />;
-
-  if (profile && !mode) {
+  if (!authenticated || !s.user) return <MobileLoginScreen platform={platform} />;
+  if (s.needsOnboarding) {
     return (
-      <div className="sy-mobile-root sy-safe-x">
+      <div className="sy-mobile-root">
         <OnboardingModeScreen />
       </div>
     );
   }
 
-  const selectedChat = selectedChatId
-    ? chats.find((chat) => chat.id === selectedChatId) ?? null
-    : null;
-
-  const openChat = (chatId: string) => {
-    setSelectedChatId(chatId);
-    setActiveTab('chats');
-    try {
-      window.history.pushState(
-        { staryakMobileChat: chatId } satisfies MobileHistoryState,
-        ''
-      );
-    } catch {
-      // ignore history errors in restricted WebViews
-    }
-  };
-
   const closeChat = () => {
-    const state = window.history.state as MobileHistoryState | null;
-    if (state && state.staryakMobileChat) {
-      window.history.back();
-    } else {
-      setSelectedChatId(null);
-    }
+    if (historyChat()) window.history.back();
+    else setSelectedChatId(null);
   };
-
-  if (selectedChat) {
-    return (
-      <div className="sy-mobile-root sy-safe-x">
-        <ChatThread
-          chat={selectedChat}
-          currentUserId={user.id}
-          ownProfile={profile}
-          variant="mobile"
-          onBack={closeChat}
-        />
-      </div>
-    );
-  }
-
-  const avatarName = profile?.display_name || user.email || 'StarYak Nutzer';
-
 
   return (
-    <div className="sy-mobile-root sy-safe-x">
-      <header
-        className="shrink-0 border-b border-line bg-panel/85 px-4 pb-3 backdrop-blur"
-        style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
-      >
-        <div className="flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => setActiveTab('chats')}
-            className="sy-tap flex items-center gap-2.5"
-            aria-label="Zur Startansicht"
-          >
-            <img
-              src="/staryak-logo.png"
-              alt=""
-              className="h-9 w-9 rounded-xl object-cover shadow-[0_0_20px_rgba(106,90,249,0.45)] ring-1 ring-line-strong"
-            />
-            <span className="text-left leading-tight">
-              <span className="block text-base font-extrabold text-snow">StarYak</span>
-              <span className="block text-[9px] font-bold uppercase tracking-[0.24em] text-brand-soft">
-                Chat
-              </span>
-            </span>
-          </button>
-          <div className="flex items-center gap-2">
-            <ConnectionBadge online={online} connection={connection} />
-            <button
-              type="button"
-              onClick={() => setActiveTab('profile')}
-              className="sy-tap rounded-full"
-              aria-label="Profil öffnen"
-            >
-              <Avatar name={avatarName} src={profile?.avatar_url} size="md" />
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {!online || connection === 'reconnecting' ? (
-        <div className="shrink-0 px-4 pt-3">
-          <ConnectionBanner online={online} connection={connection} onRetry={reload} />
-        </div>
-      ) : null}
-
-      <main className="min-h-0 flex-1 overflow-hidden">
-        {activeTab === 'chats' ? (
-          <div className="h-full px-4 py-4">
-            <div className="sse-card flex h-full min-h-0 flex-col p-4">
-              <ChatList
-                chats={chats}
-                loading={loading}
-                error={error}
-                selectedChatId={selectedChatId}
-                onSelect={openChat}
-                onCreate={() => setShowCreate(true)}
-                onRetry={reload}
-              />
-            </div>
-          </div>
-        ) : (
-          <div className="sse-scroll h-full overflow-y-auto px-4 py-4">
-            <ProfilePanel variant="mobile" platform={platform} />
-          </div>
-        )}
-      </main>
-
-      <nav
-        className="shrink-0 border-t border-line bg-panel px-2 pt-2"
-        style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
-        aria-label="Hauptnavigation"
-      >
-        <div
-          className="grid gap-1.5"
-          style={{ gridTemplateColumns: `repeat(${navItems.length}, minmax(0, 1fr))` }}
-        >
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                aria-current={active ? 'page' : undefined}
-                className={`sy-tap flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-full text-[11px] font-bold transition-colors ${
-                  active
-                    ? 'bg-brand text-white shadow-[0_10px_26px_rgba(106,90,249,0.35)]'
-                    : 'text-mist active:bg-panel-2'
-                }`}
-              >
-                <Icon className="h-5 w-5" />
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
-      </nav>
-
-      <CreateChatDialog
-        open={showCreate}
-        onClose={() => setShowCreate(false)}
-        onStartDirect={startDirect}
-        onCreateGroup={createGroup}
-        onCreated={openChat}
+    <>
+      <ChatShell
+        mobile
+        activeTab={s.activeTab}
+        onTab={s.setActiveTab}
+        unreadTotal={s.unreadTotal}
+        userName={s.displayName}
+        userAvatar={s.profile?.avatar_url ?? null}
+        online={s.online}
+        connection={s.connection}
+        onRetry={s.reload}
+        onNew={() => s.setShowCreate(true)}
+        list={
+          <ChatList
+            chats={s.chats}
+            currentUserId={s.user.id}
+            loading={s.loading}
+            error={s.error}
+            selectedChatId={s.selectedChatId}
+            onSelect={s.openChat}
+            onCreate={() => s.setShowCreate(true)}
+            onRetry={s.reload}
+          />
+        }
+        thread={
+          selectedChat ? (
+            <ChatThread chat={selectedChat} currentUserId={s.user.id} mobile onBack={closeChat} />
+          ) : null
+        }
+        profile={<ProfilePanel variant="mobile" platform={platform} />}
       />
-    </div>
+      <CreateChatDialog
+        open={s.showCreate}
+        onClose={() => s.setShowCreate(false)}
+        onStartDirect={s.startDirect}
+        onCreateGroup={s.createGroup}
+        onCreated={s.openChat}
+      />
+    </>
   );
 };

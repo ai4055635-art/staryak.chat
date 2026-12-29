@@ -43,6 +43,13 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
   : null;
 
 export const SITE_URL = 'https://www.staryak.chat';
+/** Adresse für Links zum Weitergeben. In der Android- und iOS-App ist die eigene Adresse nur intern gültig. */
+export function publicOrigin(): string {
+  const { hostname, origin, protocol } = window.location;
+  const insideApp = hostname === 'appassets.androidplatform.net' || protocol === 'staryak:';
+  return insideApp ? SITE_URL : origin;
+}
+
 export const OPERATOR_URL = 'https://sseasum.eu';
 export const MOBILE_ROUTE = '/mobile-ansicht-android';
 export const MOBILE_ROUTE_IOS = '/mobile-ansicht-ios';

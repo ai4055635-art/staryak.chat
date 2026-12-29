@@ -265,27 +265,26 @@ export const WebAuthScreen: React.FC = () => {
             Dein Messenger. <span className="text-brand-soft">Dunkel. Klar. Verbunden.</span>
           </h1>
           <p className="max-w-lg text-base leading-relaxed text-mist">
-            StarYak Chat verbindet Web und Android-App in Echtzeit – mit Supabase als einziger
-            Datenquelle, klarem Violett-Design und sicherem QR-Login.
+            Schreib und telefoniere mit deinen Freunden, am PC und am Handy.
           </p>
           <ul className="mt-2 grid gap-2.5 text-sm leading-relaxed text-mist sm:max-w-lg">
             <li className="flex items-start gap-2.5">
               <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-brand/20 text-brand-soft">
                 <MessageCircle className="h-3.5 w-3.5" />
               </span>
-              Private Chats nur für Mitglieder, Profile und Nachrichten direkt aus Supabase.
+              Private Chats und Gruppen, die nur Mitglieder sehen.
             </li>
             <li className="flex items-start gap-2.5">
               <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-brand/20 text-brand-soft">
                 <QrCode className="h-3.5 w-3.5" />
               </span>
-              QR-Login zwischen Web-Anmeldung und der StarYak-App für Android.
+              Am PC anmelden, indem du einen QR-Code mit dem Handy scannst.
             </li>
             <li className="flex items-start gap-2.5">
               <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-brand/20 text-brand-soft">
                 <ShieldCheck className="h-3.5 w-3.5" />
               </span>
-              Klare Lade-, Leer- und Fehlerzustände – alle Inhalte kommen aus Supabase.
+              Sprach- und Videoanrufe direkt im Chat.
             </li>
           </ul>
         </section>

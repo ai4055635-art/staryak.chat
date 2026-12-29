@@ -1,0 +1,6 @@
+User-agent: *
+Disallow: /admin
+Disallow: /support
+Disallow: /j/
+
+Sitemap: https://www.staryak.chat/sitemap.xml

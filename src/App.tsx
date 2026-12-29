@@ -1,16 +1,29 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { unlockCallAudio } from './lib/callSounds';
 import { AuthProvider, useAuth } from './state/AuthContext';
 import { CallProvider } from './state/CallContext';
 import { CallOverlay } from './components/CallOverlay';
 import { mobilePlatformForPath } from './lib/supabase';
 import { ConfigMissingState, LoadingState } from './components/StateViews';
-import { WebAuthScreen } from './web/WebAuthScreen';
-import { WebApp } from './web/WebApp';
-import { MobileAndroidApp } from './mobile/MobileAndroidApp';
-import { GuestRoomApp } from './guest/GuestRoomApp';
-import { AdminApp } from './admin/AdminApp';
 import { guestTokenForPath } from './lib/guest';
+
+// Jede Ansicht wird erst geladen, wenn sie gebraucht wird.
+const WebAuthScreen = lazy(() => import('./web/WebAuthScreen').then((m) => ({ default: m.WebAuthScreen })));
+const WebApp = lazy(() => import('./web/WebApp').then((m) => ({ default: m.WebApp })));
+const MobileAndroidApp = lazy(() =>
+  import('./mobile/MobileAndroidApp').then((m) => ({ default: m.MobileAndroidApp }))
+);
+const GuestRoomApp = lazy(() => import('./guest/GuestRoomApp').then((m) => ({ default: m.GuestRoomApp })));
+const AdminApp = lazy(() => import('./admin/AdminApp').then((m) => ({ default: m.AdminApp })));
+const PreviewApp = import.meta.env.DEV
+  ? lazy(() => import('./preview/PreviewApp').then((m) => ({ default: m.PreviewApp })))
+  : null;
+
+const FullPageLoading = () => (
+  <div className="sse-shell-bg grid min-h-[100dvh] place-items-center">
+    <LoadingState label="Wird geladen…" />
+  </div>
+);
 
 class AppErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -101,11 +114,21 @@ export default function App() {
     };
   }, []);
 
+  if (PreviewApp && window.location.pathname === '/vorschau') {
+    return (
+      <Suspense fallback={<FullPageLoading />}>
+        <PreviewApp />
+      </Suspense>
+    );
+  }
+
   return (
     <AppErrorBoundary>
       <AuthProvider>
         <CallProvider>
-          <RoutedApp />
+          <Suspense fallback={<FullPageLoading />}>
+            <RoutedApp />
+          </Suspense>
           <CallOverlay />
         </CallProvider>
       </AuthProvider>

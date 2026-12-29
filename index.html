@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>StarYak Chat – Dunkler Messenger mit Violett-Akzent</title>
+    <title>StarYak Chat – Messenger für Chats, Gruppen und Anrufe</title>
     <meta
       name="description"
-      content="StarYak Chat – moderner Messenger mit Echtzeit-Chats über Supabase und QR-Login zwischen Web und Android-App."
+      content="Schreib und telefoniere mit deinen Freunden, am PC und am Handy. Private Chats, Gruppen und Videoanrufe. Anmelden nur mit Benutzername und Passwort, ohne Telefonnummer."
     />
     <meta name="theme-color" content="#06040d" />
     <meta name="color-scheme" content="dark" />
@@ -17,14 +17,33 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
-    <meta property="og:title" content="StarYak Chat" />
+    <meta property="og:title" content="StarYak Chat – Messenger für Chats, Gruppen und Anrufe" />
     <meta
       property="og:description"
-      content="Dunkler Messenger mit Violett-Akzent, Echtzeit-Chats und QR-Login."
+      content="Schreib und telefoniere mit deinen Freunden, am PC und am Handy. Private Chats, Gruppen und Videoanrufe. Anmelden nur mit Benutzername und Passwort, ohne Telefonnummer."
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://www.staryak.chat/" />
+    <meta property="og:site_name" content="StarYak Chat" />
+    <meta property="og:locale" content="de_DE" />
+    <meta property="og:image" content="https://www.staryak.chat/teilen.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="StarYak Chat – Dein Messenger" />
     <meta name="twitter:card" content="summary_large_image" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "StarYak Chat",
+        "url": "https://www.staryak.chat/",
+        "image": "https://www.staryak.chat/teilen.png",
+        "applicationCategory": "CommunicationApplication",
+        "operatingSystem": "Web, Android, iOS",
+        "inLanguage": "de",
+        "description": "Schreib und telefoniere mit deinen Freunden, am PC und am Handy. Private Chats, Gruppen und Videoanrufe. Anmelden nur mit Benutzername und Passwort, ohne Telefonnummer."
+      }
+    </script>
     <link rel="canonical" href="https://www.staryak.chat/" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -36,6 +55,11 @@
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <h1>StarYak Chat</h1>
+      <p>Schreib und telefoniere mit deinen Freunden, am PC und am Handy. Private Chats, Gruppen und Videoanrufe. Anmelden nur mit Benutzername und Passwort, ohne Telefonnummer.</p>
+      <p>Bitte schalte JavaScript ein, um StarYak Chat zu benutzen.</p>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -32,6 +32,7 @@ import {
 } from '../lib/push';
 import { accountModeLabel, type AccountMode } from '../lib/modes';
 import { Avatar } from './Avatar';
+import { InviteCard } from './InviteCard';
 import { ModeSelector } from './ModeSelector';
 import { QrLoginPanel } from './QrLoginPanel';
 import { QrScanner, type QrScanResult } from './QrScanner';
@@ -387,7 +388,7 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
           Profil
         </p>
         <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-snow">Mein Konto</h1>
-        <p className="mt-1 text-sm text-mist">Deine Profildaten kommen direkt aus Supabase.</p>
+        <p className="mt-1 text-sm text-mist">So sehen dich andere in StarYak Chat.</p>
       </div>
 
       {profileLoading && !profile ? (
@@ -417,7 +418,7 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
               />
               <span className="sse-badge mb-1">
                 <ShieldCheck className="h-3.5 w-3.5" />
-                Supabase-Konto
+                StarYak-Konto
               </span>
             </div>
             <h2 className="mt-3 truncate text-xl font-extrabold text-snow" dir="auto">
@@ -538,6 +539,8 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
           </div>
         </form>
       </section>
+
+      <InviteCard username={profile?.username ?? null} />
 
       <section className="sse-card flex flex-col gap-3 p-5">
         <div>

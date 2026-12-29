@@ -4,9 +4,14 @@ import QRCode from 'qrcode';
 interface QrCodeImageProps {
   value: string;
   size?: number;
+  alt?: string;
 }
 
-export const QrCodeImage: React.FC<QrCodeImageProps> = ({ value, size = 260 }) => {
+export const QrCodeImage: React.FC<QrCodeImageProps> = ({
+  value,
+  size = 260,
+  alt = 'QR-Code für die StarYak-Anmeldung',
+}) => {
   const [dataUrl, setDataUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -38,7 +43,7 @@ export const QrCodeImage: React.FC<QrCodeImageProps> = ({ value, size = 260 }) =
       {dataUrl ? (
         <img
           src={dataUrl}
-          alt="QR-Code für die StarYak-Anmeldung"
+          alt={alt}
           width={size}
           height={size}
           className="block rounded-xl"
