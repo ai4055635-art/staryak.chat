@@ -70,9 +70,11 @@ begin
       headers := jsonb_build_object('Content-Type', 'application/json', 'x-push-secret', v_secret),
       body := jsonb_build_object(
         'type', 'message',
-        'senderName', 'StarYak Chat: E-Mail fehlt',
-        'body', 'Trag bis ' || to_char(r.deadline at time zone 'Europe/Berlin', 'DD.MM.YYYY')
-          || ' deine E-Mail ein, sonst wird dein Konto gelöscht. Öffne dafür www.staryak.chat.',
+        'senderName', 'Deine E-Mail fehlt noch',
+        'body', 'Trag sie bis zum ' || extract(day from r.deadline at time zone 'Europe/Berlin') || '. '
+          || (array['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'])
+             [extract(month from r.deadline at time zone 'Europe/Berlin')::int]
+          || ' ein. Sonst wird dein StarYak-Konto gelöscht.',
         'userIds', jsonb_build_array(r.user_id::text)),
       timeout_milliseconds := 5000);
     v_count := v_count + 1;

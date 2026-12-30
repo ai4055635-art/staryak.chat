@@ -1,6 +1,7 @@
 /* StarYak Chat – Service Worker für Push-Benachrichtigungen */
-const DEFAULT_ICON = '/staryak-logo.png';
-const DEFAULT_BADGE = '/favicon.png';
+const ICON = '/push-icon.png';
+// Weiß auf durchsichtig: Android färbt das Symbol in der Statusleiste selbst ein.
+const BADGE = '/badge.png';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -55,14 +56,18 @@ self.addEventListener('push', (event) => {
   }
   const title = typeof data.title === 'string' && data.title ? data.title : 'StarYak Chat';
   const isIncomingCall = data.type === 'incoming_call';
+  // Nachrichten ohne Chat kommen von StarYak selbst, zum Beispiel die Erinnerung an die E-Mail.
+  const isNotice = data.type === 'message' && !data.chatId;
   const options = {
+    lang: 'de',
     body: typeof data.body === 'string' ? data.body : '',
-    icon: typeof data.icon === 'string' && data.icon ? data.icon : DEFAULT_ICON,
-    badge: typeof data.badge === 'string' && data.badge ? data.badge : DEFAULT_BADGE,
+    icon: ICON,
+    badge: BADGE,
+    actions: isNotice ? [{ action: 'open', title: 'Jetzt eintragen' }] : [],
     tag: typeof data.tag === 'string' && data.tag ? data.tag : undefined,
     renotify: true,
     silent: false,
-    requireInteraction: Boolean(data.requireInteraction) || isIncomingCall,
+    requireInteraction: Boolean(data.requireInteraction) || isIncomingCall || isNotice,
     vibrate: Array.isArray(data.vibrate)
       ? data.vibrate
       : isIncomingCall
