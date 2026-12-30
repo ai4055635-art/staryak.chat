@@ -3,6 +3,7 @@ import { useChatSession } from '../hooks/useChatSession';
 import { ChatList } from '../components/ChatList';
 import { ChatShell } from '../components/ChatShell';
 import { ChatThread } from '../components/ChatThread';
+import { EmailRequired } from '../components/EmailRequired';
 import { CreateChatDialog } from '../components/CreateChatDialog';
 import { ProfilePanel } from '../components/ProfilePanel';
 import { ConfigMissingState, LoadingState } from '../components/StateViews';
@@ -95,6 +96,7 @@ export const MobileAndroidApp: React.FC<{ platform?: 'android' | 'ios' }> = ({ p
         onCreateGroup={s.createGroup}
         onCreated={s.openChat}
       />
+      <EmailRequired userId={s.user.id} />
     </>
   );
 };

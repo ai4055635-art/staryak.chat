@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Phone, UserPlus, Video } from 'lucide-react';
 import type { ChatSummary, MessageRow, OutgoingMessage, PublicProfile } from '../types';
 import { ChatList } from '../components/ChatList';
+import { EmailRequiredDialog } from '../components/EmailRequired';
 import { InviteCard } from '../components/InviteCard';
 import { ChatShell } from '../components/ChatShell';
 import type { MainTab } from '../hooks/useChatSession';
@@ -66,6 +67,11 @@ export const PreviewApp: React.FC = () => {
 
   const add = (chatId: string, body: string) =>
     setMessages((prev) => [...prev, row(`n${prev.length}`, chatId, ME, body, 0)]);
+
+  const frist = new URLSearchParams(window.location.search).get('frist');
+  if (frist) {
+    return <EmailRequiredDialog deadline={new Date(frist)} onClose={() => undefined} onSave={async () => undefined} />;
+  }
 
   return (
     <ChatShell
