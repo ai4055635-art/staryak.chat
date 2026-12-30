@@ -286,15 +286,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       const recoveryError = validateRecoveryCode(cleanRecoveryCode);
       if (recoveryError) throw new Error(recoveryError);
-      // Ohne E-Mail: interne Adresse aus dem eindeutigen Benutzernamen.
       const cleanEmail = email.trim().toLowerCase();
-      if (cleanEmail && !isValidEmail(cleanEmail)) {
+      if (!isValidEmail(cleanEmail)) {
         throw new Error('Bitte gib eine gültige E-Mail-Adresse ein.');
       }
-      const signupEmail = cleanEmail || `${cleanUsername}@users.staryak.chat`;
       const { data, error } = await withTimeout(
         supabase.auth.signUp({
-          email: signupEmail,
+          email: cleanEmail,
           password,
           options: {
             data: {
