@@ -277,6 +277,7 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
             <form onSubmit={handleSubmit} className="flex flex-col gap-3">
               {mode === 'register' ? (
                 <>
+                  <RegisterExtras email={registerEmail} onEmail={setRegisterEmail} disabled={busy} />
                   <div>
                     <label className="sse-input-label" htmlFor="mobile-register-name">
                       Anzeigename
@@ -325,7 +326,7 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
               {mode === 'login' ? (
                 <div>
                   <label className="sse-input-label" htmlFor="mobile-login-username">
-                    Benutzername
+                    Benutzername oder E-Mail
                   </label>
                   <input
                     id="mobile-login-username"
@@ -392,11 +393,6 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
                       zurücksetzen (in der Web-Ansicht).
                     </p>
                   </div>
-                  <RegisterExtras
-                    email={registerEmail}
-                    onEmail={setRegisterEmail}
-                    disabled={busy}
-                  />
                   <p className="text-xs leading-relaxed text-mist">
                     Danach bist du direkt angemeldet.
                   </p>

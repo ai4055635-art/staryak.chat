@@ -465,7 +465,7 @@ export const WebAuthScreen: React.FC = () => {
               <form onSubmit={handleLogin} className="flex flex-col gap-3">
                 <div>
                   <label className="sse-input-label" htmlFor="login-username">
-                    Benutzername
+                    Benutzername oder E-Mail
                   </label>
                                       <input
                       id="login-username"
@@ -541,6 +541,7 @@ export const WebAuthScreen: React.FC = () => {
 
           {tab === 'register' ? (
             <form onSubmit={handleRegister} className="flex flex-col gap-3">
+              <RegisterExtras email={registerEmail} onEmail={setRegisterEmail} disabled={busy} />
               <div>
                 <label className="sse-input-label" htmlFor="register-name">
                   Anzeigename
@@ -636,14 +637,8 @@ export const WebAuthScreen: React.FC = () => {
                   Merke dir diesen Code gut. Damit kannst du dein Passwort ohne E-Mail zurücksetzen.
                 </p>
               </div>
-              <RegisterExtras
-                email={registerEmail}
-                onEmail={setRegisterEmail}
-                disabled={busy}
-              />
               <p className="text-xs leading-relaxed text-mist">
-                Danach bist du direkt angemeldet und meldest dich künftig mit Benutzername und
-                Passwort an.
+                Danach bist du direkt angemeldet und meldest dich künftig mit Benutzername oder E-Mail und Passwort an.
               </p>
               <button
                 type="submit"
