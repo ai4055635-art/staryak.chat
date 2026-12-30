@@ -15,6 +15,7 @@ import { mapAuthError, mapDataError } from '../lib/errors';
 import { decryptSessionTokens, parseQrLoginContent } from '../lib/qrCrypto';
 import { QrScanner, type QrScanResult } from '../components/QrScanner';
 import { Alert, ConnectionBanner } from '../components/StateViews';
+import { EmailNotice } from '../components/EmailNotice';
 import { RegisterExtras } from '../components/RegisterExtras';
 import { usePersistentString } from '../hooks/usePersistentString';
 import {
@@ -275,6 +276,7 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
             </div>
 
             <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+              {mode === 'login' ? <EmailNotice /> : null}
               {mode === 'register' ? (
                 <>
                   <RegisterExtras email={registerEmail} onEmail={setRegisterEmail} disabled={busy} />

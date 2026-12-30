@@ -19,6 +19,7 @@ import { AppDownloads } from '../components/AppDownloads';
 import { Logo } from '../components/Logo';
 import { QrLoginPanel } from '../components/QrLoginPanel';
 import { Alert, ConfigMissingState, ConnectionBanner } from '../components/StateViews';
+import { EmailNotice } from '../components/EmailNotice';
 import { RegisterExtras } from '../components/RegisterExtras';
 import { usePersistentString } from '../hooks/usePersistentString';
 import {
@@ -463,6 +464,7 @@ export const WebAuthScreen: React.FC = () => {
               </div>
             ) : (
               <form onSubmit={handleLogin} className="flex flex-col gap-3">
+                <EmailNotice />
                 <div>
                   <label className="sse-input-label" htmlFor="login-username">
                     Benutzername oder E-Mail
