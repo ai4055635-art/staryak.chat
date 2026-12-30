@@ -1,30 +1,26 @@
-export type AccountMode = 'combo' | 'gaming_hub';
+/** personal = nur Chat, gaming_hub = startet bei den Spielrunden, combo = beides. */
+export type AccountMode = 'personal' | 'gaming_hub' | 'combo';
+
 export interface AccountModeOption {
   id: AccountMode;
   title: string;
   description: string;
-  features: string[];
 }
 
+export const DEFAULT_ACCOUNT_MODE: AccountMode = 'personal';
+
 export const ACCOUNT_MODE_OPTIONS: AccountModeOption[] = [
-  {
-    id: 'combo',
-    title: 'StarYak Chat',
-    description: 'Private Direktchats und Gruppen mit Telefonie in einer App.',
-    features: [
-      'Private Chats & Gruppen über @benutzername',
-      'Sprach- und Videoanrufe zwischen StarYak-Nutzern',
-      'Nachrichten in Echtzeit über Supabase',
-    ],
-  },
+  { id: 'personal', title: 'Privat', description: 'Schreiben und telefonieren mit Freunden und Familie.' },
+  { id: 'gaming_hub', title: 'Gaming', description: 'Startet bei den Spielrunden. Chats sind auch dabei.' },
+  { id: 'combo', title: 'Beides', description: 'Startet bei deinen Chats, mit Spielrunden dazu.' },
 ];
 
 export function isAccountMode(value: unknown): value is AccountMode {
-  return value === 'combo' || value === 'gaming_hub';
+  return ACCOUNT_MODE_OPTIONS.some((option) => option.id === value);
 }
 
-export function accountModeLabel(mode: AccountMode | null): string {
-  if (mode === 'gaming_hub') return 'StarYak Chat';
-  const found = ACCOUNT_MODE_OPTIONS.find((option) => option.id === mode);
-  return found ? found.title : 'Nicht gewählt';
+export function accountModeLabel(mode: string | null): string {
+  return ACCOUNT_MODE_OPTIONS.find((option) => option.id === mode)?.title ?? 'Nicht gewählt';
 }
+
+export const showsGames = (mode: AccountMode | null | undefined): boolean => mode !== 'personal';

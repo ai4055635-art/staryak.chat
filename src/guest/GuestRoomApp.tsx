@@ -398,7 +398,11 @@ const GuestRoomView: React.FC<{ token: string; session: GuestSession }> = ({
                           {!mine ? (
                             <p className="sy-text-safe mb-0.5 text-[11px] font-bold text-brand-soft" dir="auto">
                               {senderName}
-                              {message.guest_name && !message.sender_id ? ' (Gast)' : ''}
+                              {message.guest_name && !message.sender_id
+                                ? message.discord_message_id
+                                  ? ' (Discord)'
+                                  : ' (Gast)'
+                                : ''}
                             </p>
                           ) : null}
                           <p

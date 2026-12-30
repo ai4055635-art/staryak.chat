@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from 'react';
-import { Phone, UserPlus, Video } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Bot, Phone, UserPlus, Video } from 'lucide-react';
 import type { CallKind, ChatSummary } from '../types';
 import { useCall } from '../state/CallContext';
 import { useMessages } from '../hooks/useMessages';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
+import { getDiscordStatus, type DiscordStatus } from '../lib/discord';
+import { DiscordBar } from './DiscordBar';
 import { GuestLinkBar } from './GuestLinkBar';
 import { ThreadView } from './ThreadView';
 
@@ -18,14 +20,43 @@ interface ChatThreadProps {
 export const ChatThread: React.FC<ChatThreadProps> = ({ chat, currentUserId, mobile, onBack }) => {
   const thread = useMessages(chat.id, true);
   const online = useNetworkStatus();
+  const currentChat = useRef(chat.id);
+  currentChat.current = chat.id;
   const { startCall, active: activeCall } = useCall();
   const [showGuestLink, setShowGuestLink] = useState(false);
+  const [showDiscord, setShowDiscord] = useState(false);
+  const [discord, setDiscord] = useState<DiscordStatus | null>(null);
+  const [discordError, setDiscordError] = useState<string | null>(null);
   const [callError, setCallError] = useState<string | null>(null);
 
   useEffect(() => {
     setShowGuestLink(false);
     setCallError(null);
+    setShowDiscord(false);
+    setDiscord(null);
+    setDiscordError(null);
   }, [chat.id]);
+
+  const isGroup = chat.kind === 'group';
+  const refreshDiscord = useCallback(async () => {
+    try {
+      const next = await getDiscordStatus(chat.id);
+      if (currentChat.current !== chat.id) return;
+      setDiscord(next);
+      setDiscordError(null);
+    } catch (err) {
+      if (currentChat.current !== chat.id) return;
+      setDiscordError(err instanceof Error ? err.message : 'Discord-Status konnte nicht geladen werden.');
+    }
+  }, [chat.id]);
+
+  // Alle in der Gruppe sollen sehen, ob ihre Nachrichten auch nach Discord gehen.
+  useEffect(() => {
+    if (!isGroup) return;
+    void refreshDiscord();
+    const timer = window.setInterval(() => void refreshDiscord(), 60_000);
+    return () => window.clearInterval(timer);
+  }, [isGroup, refreshDiscord]);
 
   const call = async (kind: CallKind) => {
     if (!chat.other_user_id) return;
@@ -71,7 +102,10 @@ export const ChatThread: React.FC<ChatThreadProps> = ({ chat, currentUserId, mob
         <>
           <button
             type="button"
-            onClick={() => setShowGuestLink((value) => !value)}
+            onClick={() => {
+              setShowDiscord(false);
+              setShowGuestLink((value) => !value);
+            }}
             className="sse-icon-btn sy-tap"
             aria-label="Gast einladen"
             aria-expanded={showGuestLink}
@@ -79,6 +113,21 @@ export const ChatThread: React.FC<ChatThreadProps> = ({ chat, currentUserId, mob
           >
             <UserPlus className="h-5 w-5" />
           </button>
+          {isGroup ? (
+            <button
+              type="button"
+              onClick={() => {
+                setShowGuestLink(false);
+                setShowDiscord((value) => !value);
+              }}
+              className={`sse-icon-btn sy-tap ${discord?.connected ? 'text-brand-soft' : ''}`}
+              aria-label="Mit Discord verbinden"
+              aria-expanded={showDiscord}
+              title="Mit Discord verbinden"
+            >
+              <Bot className="h-5 w-5" />
+            </button>
+          ) : null}
           {canCall ? (
             <>
               <button
@@ -109,6 +158,20 @@ export const ChatThread: React.FC<ChatThreadProps> = ({ chat, currentUserId, mob
         <>
           {showGuestLink ? (
             <GuestLinkBar key={chat.id} chatId={chat.id} onClose={() => setShowGuestLink(false)} />
+          ) : null}
+          {isGroup && showDiscord ? (
+            <DiscordBar
+              key={`discord-${chat.id}`}
+              chatId={chat.id}
+              status={discord}
+              error={discordError}
+              onRefresh={refreshDiscord}
+              onClose={() => setShowDiscord(false)}
+            />
+          ) : isGroup && discord?.connected ? (
+            <p className="shrink-0 border-b border-line bg-night-2 px-3 py-1.5 text-center text-xs text-mist">
+              Verbunden mit Discord: #{discord.channel_name}. Dort lesen alle mit.
+            </p>
           ) : null}
           {callError ? (
             <div className="shrink-0 px-3 pt-3 sm:px-5">

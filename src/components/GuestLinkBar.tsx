@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, Link2, Loader2, X } from 'lucide-react';
+import { Check, Copy, Link2, Loader2, Share2, X } from 'lucide-react';
 import { createGuestLink, getGuestLink, revokeGuestLink, type GuestLinkState } from '../lib/guest';
 import { publicOrigin } from '../lib/supabase';
 
@@ -51,6 +51,20 @@ export const GuestLinkBar: React.FC<{ chatId: string; onClose: () => void }> = (
     }
   };
 
+  const canShare = typeof navigator.share === 'function';
+  const share = async () => {
+    try {
+      await navigator.share({
+        title: 'StarYak Chat',
+        text: 'Schreib mit! Einfach öffnen, ohne Konto und ohne Installation:',
+        url,
+      });
+    } catch (err) {
+      // Abbrechen ist kein Fehler.
+      if ((err as { name?: string }).name !== 'AbortError') await copy();
+    }
+  };
+
   return (
     <div className="shrink-0 border-b border-line bg-night-2 px-3 py-2.5 sm:px-5">
       <div className="flex flex-wrap items-center gap-2">
@@ -68,6 +82,12 @@ export const GuestLinkBar: React.FC<{ chatId: string; onClose: () => void }> = (
               {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
               {copied ? 'Kopiert' : 'Kopieren'}
             </button>
+            {canShare ? (
+              <button type="button" onClick={() => void share()} className="sse-btn-primary sy-tap">
+                <Share2 className="h-4 w-4" />
+                Teilen
+              </button>
+            ) : null}
             {link?.is_host ? (
               <button
                 type="button"
@@ -87,7 +107,7 @@ export const GuestLinkBar: React.FC<{ chatId: string; onClose: () => void }> = (
         ) : (
           <>
             <p className="min-w-0 flex-1 text-sm text-mist">
-              Mit einem Gast-Link kann jemand ohne Konto in diesem Chat schreiben.
+              Mit einem Gast-Link schreiben Freunde im Browser mit, ohne Konto und ohne Installation. Sie sehen auch ältere Nachrichten.
             </p>
             <button
               type="button"

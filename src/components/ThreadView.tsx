@@ -74,7 +74,7 @@ export const ThreadView: React.FC<ThreadViewProps> = (props) => {
     const sent = messages.map((message): Entry => {
       const mine = message.sender_id === currentUserId;
       const profile = message.sender_id ? profiles[message.sender_id] : undefined;
-      const guest = !message.sender_id && message.guest_name ? `${message.guest_name.trim()} (Gast)` : null;
+      const guest = !message.sender_id && message.guest_name ? `${message.guest_name.trim()} (${message.discord_message_id ? 'Discord' : 'Gast'})` : null;
       return {
         key: message.id,
         senderKey: message.sender_id ?? `gast:${message.guest_id ?? message.guest_name ?? ''}`,

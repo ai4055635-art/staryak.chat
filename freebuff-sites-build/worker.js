@@ -38,6 +38,14 @@ export default {
     if (isIosDownPath(url.pathname)) {
       return serveIosConfig(request, env);
     }
+    if (url.pathname === '/StarYakChat.apk') {
+      const asset = await env.ASSETS.fetch(request);
+      const headers = new Headers(asset.headers);
+      headers.set('Content-Type', 'application/vnd.android.package-archive');
+      headers.set('Content-Disposition', 'attachment; filename="StarYakChat.apk"');
+      headers.set('Cache-Control', 'no-cache');
+      return new Response(asset.body, {status: asset.status, headers});
+    }
     return env.ASSETS.fetch(request);
   },
 };

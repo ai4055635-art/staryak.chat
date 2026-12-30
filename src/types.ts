@@ -25,6 +25,8 @@ export interface MessageRow {
   sender_id: string | null;
   guest_id?: string | null;
   guest_name?: string | null;
+  /** Gesetzt, wenn die Nachricht aus Discord kommt. */
+  discord_message_id?: string | null;
   sender_name?: string | null;
   body: string;
   kind: string;

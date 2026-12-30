@@ -15,6 +15,8 @@ import { mapAuthError, mapDataError } from '../lib/errors';
 import { decryptSessionTokens, parseQrLoginContent } from '../lib/qrCrypto';
 import { QrScanner, type QrScanResult } from '../components/QrScanner';
 import { Alert, ConnectionBanner } from '../components/StateViews';
+import { DEFAULT_ACCOUNT_MODE, type AccountMode } from '../lib/modes';
+import { RegisterExtras } from '../components/RegisterExtras';
 import { usePersistentString } from '../hooks/usePersistentString';
 import {
   isValidEmail,
@@ -40,6 +42,8 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
     ''
   );
   const [username, setUsername] = usePersistentString('staryak-draft:mobile:username', '');
+  const [registerEmail, setRegisterEmail] = useState('');
+  const [accountMode, setAccountMode] = useState<AccountMode>(DEFAULT_ACCOUNT_MODE);
   const [recoveryCode, setRecoveryCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -187,11 +191,12 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
           }
         }
         const result = await signUp(
-          '',
+          registerEmail,
           password,
           sanitizeDisplayName(displayName),
           cleanUsername,
-          cleanRecoveryCode
+          cleanRecoveryCode,
+          accountMode
         );
         if (result.needsEmailConfirmation) {
           setInfo('Konto erstellt. Du kannst dich jetzt anmelden.');
@@ -390,8 +395,15 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({ platform =
                       zurücksetzen (in der Web-Ansicht).
                     </p>
                   </div>
+                  <RegisterExtras
+                    mode={accountMode}
+                    onMode={setAccountMode}
+                    email={registerEmail}
+                    onEmail={setRegisterEmail}
+                    disabled={busy}
+                  />
                   <p className="text-xs leading-relaxed text-mist">
-                    Mindestens 6 Zeichen. Danach bist du direkt angemeldet.
+                    Danach bist du direkt angemeldet.
                   </p>
                 </>
               ) : null}

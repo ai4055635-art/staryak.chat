@@ -65,7 +65,8 @@ interface AuthContextValue {
     password: string,
     displayName: string,
     username: string,
-    recoveryCode: string
+    recoveryCode: string,
+    accountMode: AccountMode
   ) => Promise<SignUpResult>;
   resetPasswordWithCode: (
     username: string,
@@ -94,15 +95,7 @@ function normalizeProfileRow(data: unknown): Profile | null {
   return {
     id: String(row.id),
     username: String(row.username || ''),
-    // Alter Gaming-Hub-Modus gilt jetzt als normaler Chat-Modus.
-    account_mode:
-      isAccountMode(row.account_mode)
-        ? row.account_mode === 'gaming_hub'
-          ? 'combo'
-          : row.account_mode
-        : (row.account_mode as string | null) === 'personal'
-          ? 'combo'
-          : null,
+    account_mode: isAccountMode(row.account_mode) ? row.account_mode : null,
     display_name: String(row.display_name || ''),
     about: String(row.about || ''),
     avatar_url: row.avatar_url ? String(row.avatar_url) : null,
@@ -282,7 +275,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       password: string,
       displayName: string,
       username: string,
-      recoveryCode: string
+      recoveryCode: string,
+      accountMode: AccountMode
     ): Promise<SignUpResult> => {
       if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
       const cleanUsername = sanitizeUsername(username);
@@ -308,7 +302,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           email: signupEmail,
           password,
           options: {
-            data: { display_name: cleanName.slice(0, DISPLAY_NAME_MAX), username: cleanUsername },
+            data: {
+              display_name: cleanName.slice(0, DISPLAY_NAME_MAX),
+              username: cleanUsername,
+              account_mode: accountMode,
+            },
             emailRedirectTo: SITE_URL,
           },
         }),

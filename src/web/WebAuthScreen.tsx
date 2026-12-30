@@ -2,7 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Eye,
   EyeOff,
+  Gamepad2,
   KeyRound,
+  Link2,
   Loader2,
   LogIn,
   MessageCircle,
@@ -14,9 +16,12 @@ import { useAuth } from '../state/AuthContext';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { OPERATOR_URL, SITE_URL, supabase } from '../lib/supabase';
 import { promptPushAfterLogin } from '../lib/push';
+import { AppDownloads } from '../components/AppDownloads';
 import { Logo } from '../components/Logo';
 import { QrLoginPanel } from '../components/QrLoginPanel';
 import { Alert, ConfigMissingState, ConnectionBanner } from '../components/StateViews';
+import { DEFAULT_ACCOUNT_MODE, type AccountMode } from '../lib/modes';
+import { RegisterExtras } from '../components/RegisterExtras';
 import { usePersistentString } from '../hooks/usePersistentString';
 import {
   isValidEmail,
@@ -55,6 +60,8 @@ export const WebAuthScreen: React.FC = () => {
   );
   const [username, setUsername] = usePersistentString('staryak-draft:auth:username', '');
   const [showPassword, setShowPassword] = useState(false);
+  const [registerEmail, setRegisterEmail] = useState('');
+  const [accountMode, setAccountMode] = useState<AccountMode>(DEFAULT_ACCOUNT_MODE);
   const [recoveryCode, setRecoveryCode] = useState('');
   const [resetUsername, setResetUsername] = usePersistentString(
     'staryak-draft:auth:reset-username',
@@ -155,11 +162,12 @@ export const WebAuthScreen: React.FC = () => {
         }
       }
       const result = await signUp(
-        '',
+        registerEmail,
         password,
         sanitizeDisplayName(displayName),
         cleanUsername,
-        cleanRecoveryCode
+        cleanRecoveryCode,
+        accountMode
       );
       if (result.needsEmailConfirmation) {
         setInfo('Konto erstellt. Du kannst dich jetzt anmelden.');
@@ -262,17 +270,29 @@ export const WebAuthScreen: React.FC = () => {
             StarYak Studios Entwicklungen
           </p>
           <h1 className="max-w-xl text-4xl font-extrabold leading-[1.05] tracking-tight text-snow sm:text-5xl">
-            Dein Messenger. <span className="text-brand-soft">Dunkel. Klar. Verbunden.</span>
+            Ein Chat. <span className="text-brand-soft">Egal, welche App deine Freunde haben.</span>
           </h1>
           <p className="max-w-lg text-base leading-relaxed text-mist">
-            Schreib und telefoniere mit deinen Freunden, am PC und am Handy.
+            Schick einen Link, und deine Freunde schreiben mit. Niemand muss etwas installieren.
           </p>
           <ul className="mt-2 grid gap-2.5 text-sm leading-relaxed text-mist sm:max-w-lg">
             <li className="flex items-start gap-2.5">
               <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-brand/20 text-brand-soft">
                 <MessageCircle className="h-3.5 w-3.5" />
               </span>
-              Private Chats und Gruppen, die nur Mitglieder sehen.
+              Private Chats und Gruppen für Mitglieder und eingeladene Gäste.
+            </li>
+            <li className="flex items-start gap-2.5">
+              <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-brand/20 text-brand-soft">
+                <Link2 className="h-3.5 w-3.5" />
+              </span>
+              Freunde kommen per Gast-Link im Browser dazu, auch ohne Konto.
+            </li>
+            <li className="flex items-start gap-2.5">
+              <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-brand/20 text-brand-soft">
+                <Gamepad2 className="h-3.5 w-3.5" />
+              </span>
+              Mitspieler finden und sofort im Gruppenchat schreiben.
             </li>
             <li className="flex items-start gap-2.5">
               <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-brand/20 text-brand-soft">
@@ -287,6 +307,7 @@ export const WebAuthScreen: React.FC = () => {
               Sprach- und Videoanrufe direkt im Chat.
             </li>
           </ul>
+          <AppDownloads className="mt-2" />
         </section>
 
         <section className="sse-card w-full max-w-md justify-self-center p-5 sm:p-7 lg:justify-self-end">
@@ -625,6 +646,13 @@ export const WebAuthScreen: React.FC = () => {
                   Merke dir diesen Code gut. Damit kannst du dein Passwort ohne E-Mail zurücksetzen.
                 </p>
               </div>
+              <RegisterExtras
+                mode={accountMode}
+                onMode={setAccountMode}
+                email={registerEmail}
+                onEmail={setRegisterEmail}
+                disabled={busy}
+              />
               <p className="text-xs leading-relaxed text-mist">
                 Danach bist du direkt angemeldet und meldest dich künftig mit Benutzername und
                 Passwort an.

@@ -1,3 +1,4 @@
+import { ACCOUNT_MODE_OPTIONS, accountModeLabel } from '../lib/modes';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -70,8 +71,7 @@ function formatDateTime(value: string | null | undefined): string {
 }
 
 function accountModeText(mode: string | null): string {
-  if (mode === 'combo' || mode === 'gaming_hub' || mode === 'personal') return 'StarYak Chat';
-  return '–';
+  return mode ? accountModeLabel(mode) : '–';
 }
 
 function roleLabel(role: string | null | undefined): string {
@@ -800,8 +800,11 @@ export const AdminApp: React.FC<{ portal?: PortalMode }> = ({ portal = 'admin' }
                       disabled={actionsDisabled}
                     >
                       <option value="">Kein Bereich</option>
-                      <option value="combo">Combo</option>
-                      <option value="gaming_hub">Gaming Hub</option>
+                      {ACCOUNT_MODE_OPTIONS.map((option) => (
+                        <option key={option.id} value={option.id}>
+                          {option.title}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 </div>

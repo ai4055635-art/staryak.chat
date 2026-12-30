@@ -11,6 +11,7 @@ import { ChatList } from '../components/ChatList';
 import { ChatShell } from '../components/ChatShell';
 import { ChatThread } from '../components/ChatThread';
 import { CreateChatDialog } from '../components/CreateChatDialog';
+import { GamesPanel } from '../components/GamesPanel';
 import { OnboardingModeScreen } from '../components/OnboardingModeScreen';
 import { ProfilePanel } from '../components/ProfilePanel';
 import { LoadingState } from '../components/StateViews';
@@ -117,6 +118,7 @@ export const WebApp: React.FC = () => {
             />
           ) : null
         }
+        games={s.gamesVisible ? <GamesPanel onOpenChat={s.openNewChat} /> : null}
         profile={<ProfilePanel variant="web" />}
       />
       <CreateChatDialog

@@ -32,6 +32,7 @@ import {
 } from '../lib/push';
 import { accountModeLabel, type AccountMode } from '../lib/modes';
 import { Avatar } from './Avatar';
+import { AppDownloads } from './AppDownloads';
 import { InviteCard } from './InviteCard';
 import { ModeSelector } from './ModeSelector';
 import { QrLoginPanel } from './QrLoginPanel';
@@ -542,6 +543,8 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
 
       <InviteCard username={profile?.username ?? null} />
 
+      {variant === 'web' ? <AppDownloads className="sse-card p-5" /> : null}
+
       <section className="sse-card flex flex-col gap-3 p-5">
         <div>
           <h3 className="text-base font-extrabold text-snow">Wiederherstellungscode</h3>
@@ -675,9 +678,9 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
 
       <section className="sse-card flex flex-col gap-3 p-5">
         <div>
-          <h3 className="text-base font-extrabold text-snow">Tarif / Bereich ändern</h3>
+          <h3 className="text-base font-extrabold text-snow">Wofür nutzt du StarYak?</h3>
           <p className="mt-1 text-sm leading-relaxed text-mist">
-            Aktuell: {accountModeLabel(profile?.account_mode ?? null)}. Alle Tarife sind
+            Aktuell: {accountModeLabel(profile?.account_mode ?? null)}. Alles ist
             kostenlos. Deine Chats bleiben erhalten.
           </p>
         </div>

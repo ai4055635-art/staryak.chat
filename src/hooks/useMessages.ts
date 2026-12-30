@@ -25,7 +25,7 @@ export interface UseMessagesResult {
 type RealtimeChannelHandle = ReturnType<NonNullable<typeof supabase>['channel']>;
 
 const MESSAGE_COLUMNS =
-  'id, conversation_id, sender_id, guest_id, guest_name, body, kind, created_at';
+  'id, conversation_id, sender_id, guest_id, guest_name, discord_message_id, body, kind, created_at';
 const PAGE_SIZE = 60;
 const RESUME_LIMIT = 100;
 

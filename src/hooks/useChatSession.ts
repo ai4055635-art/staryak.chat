@@ -5,9 +5,10 @@ import { useNetworkStatus } from './useNetworkStatus';
 import { onAppResume } from '../lib/appResume';
 import { promptPushAfterLogin, syncPushSubscription } from '../lib/push';
 import { claimPendingGuestRoom, clearPendingClaim, loadPendingClaim } from '../lib/guest';
+import { showsGames } from '../lib/modes';
 import { applyReadMap, lastActivity, loadReadMap, saveReadMap, type ReadMap } from '../lib/readState';
 
-export type MainTab = 'chats' | 'profile';
+export type MainTab = 'chats' | 'games' | 'profile';
 
 /** Gemeinsame Logik für Web- und Handy-Ansicht: Chats, Auswahl, Gelesen-Stand, Push, Gast-Raum. */
 export function useChatSession() {
@@ -18,7 +19,9 @@ export function useChatSession() {
   const { chats: rawChats, loading, error, connection, reload, startDirect, createGroup } =
     useChats(authenticated);
 
-  const [activeTab, setActiveTab] = useState<MainTab>('chats');
+  const [wantedTab, setActiveTab] = useState<MainTab>('chats');
+  const gamesVisible = showsGames(profile?.account_mode);
+  const activeTab: MainTab = wantedTab === 'games' && !gamesVisible ? 'chats' : wantedTab;
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [pendingChatId, setPendingChatId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
@@ -70,6 +73,16 @@ export function useChatSession() {
     });
   }, [userId]);
 
+  // Wer „Gaming“ gewählt hat, startet bei den Spielrunden, außer ein Link öffnet einen Chat.
+  const startMode = profile?.account_mode ?? null;
+  const startedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!userId || !startMode || startedRef.current === userId) return;
+    startedRef.current = userId;
+    const opensChat = Boolean(loadPendingClaim()) || new URLSearchParams(window.location.search).has('chat');
+    if (startMode === 'gaming_hub' && !opensChat) setActiveTab('games');
+  }, [userId, startMode]);
+
   // Nach Registrierung/Anmeldung den Gast-Raum übernehmen und öffnen.
   useEffect(() => {
     if (!userId || !profile) return;
@@ -104,6 +117,15 @@ export function useChatSession() {
     setActiveTab('chats');
   }, []);
 
+  /** Für Chats, die gerade erst entstanden sind: neu laden und dann öffnen. */
+  const openNewChat = useCallback(
+    (chatId: string) => {
+      setPendingChatId(chatId);
+      reload();
+    },
+    [reload]
+  );
+
   useEffect(() => {
     if (!pendingChatId || loading || !rawChats.some((chat) => chat.id === pendingChatId)) return;
     openChat(pendingChatId);
@@ -125,11 +147,13 @@ export function useChatSession() {
     startDirect,
     createGroup,
     activeTab,
+    gamesVisible,
     setActiveTab,
     selectedChatId,
     setSelectedChatId,
     selectedChat,
     openChat,
+    openNewChat,
     showCreate,
     setShowCreate,
     unreadTotal,
