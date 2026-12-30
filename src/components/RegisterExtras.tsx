@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import type { AccountMode } from '../lib/modes';
+import { getInvitedBy } from '../lib/referral';
 import { ModeSelector } from './ModeSelector';
 
 interface RegisterExtrasProps {
@@ -11,8 +12,15 @@ interface RegisterExtrasProps {
 }
 
 /** Gemeinsame Felder der Registrierung am PC und am Handy. */
-export const RegisterExtras: React.FC<RegisterExtrasProps> = ({ mode, onMode, email, onEmail, disabled }) => (
+export const RegisterExtras: React.FC<RegisterExtrasProps> = ({ mode, onMode, email, onEmail, disabled }) => {
+  const [invitedBy] = useState(getInvitedBy);
+  return (
   <>
+    {invitedBy ? (
+      <p className="rounded-2xl border border-brand/40 bg-brand/15 px-4 py-3 text-sm text-snow [overflow-wrap:anywhere]">
+        Eingeladen von <strong>@{invitedBy}</strong>. Diese Person sieht dann, dass du dabei bist.
+      </p>
+    ) : null}
     <div>
       <p className="sse-input-label">Wofür nutzt du StarYak?</p>
       <ModeSelector value={mode} onSelect={onMode} disabled={disabled} />
@@ -40,4 +48,5 @@ export const RegisterExtras: React.FC<RegisterExtrasProps> = ({ mode, onMode, em
       </p>
     </div>
   </>
-);
+  );
+};

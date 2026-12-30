@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Phone, UserPlus, Video } from 'lucide-react';
 import type { ChatSummary, MessageRow, OutgoingMessage, PublicProfile } from '../types';
 import { ChatList } from '../components/ChatList';
+import { InviteCard } from '../components/InviteCard';
 import { ChatShell } from '../components/ChatShell';
 import type { MainTab } from '../hooks/useChatSession';
 import type { GameRoom } from '../lib/games';
@@ -162,7 +163,13 @@ export const PreviewApp: React.FC = () => {
           onReport={nothing}
         />
       }
-      profile={null}
+      profile={
+        <div className="mx-auto max-w-xl overflow-y-auto p-5">
+          <InviteCard username="vorschau" sample={{ joined: 3, active: 2, friends: [
+            { name: 'Lea Test', active: true }, { name: 'Tom Test', active: true }, { name: 'Mia Test', active: false },
+          ] }} />
+        </div>
+      }
     />
   );
 };

@@ -1,21 +1,37 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Check, Copy, QrCode, Share2 } from 'lucide-react';
-import { SITE_URL } from '../lib/supabase';
+import { inviteUrl, loadReferrals, type Referrals } from '../lib/referral';
 import { QrCodeImage } from './QrCodeImage';
+import { ReferralStatus } from './ReferralStatus';
 import { Alert } from './StateViews';
 
-const INVITE_URL = `${SITE_URL}/?register=1`;
-
 /** StarYak weiterempfehlen: teilen, kopieren, WhatsApp, Telegram oder QR-Code. */
-export const InviteCard: React.FC<{ username: string | null }> = ({ username }) => {
+export const InviteCard: React.FC<{ username: string | null; sample?: Referrals }> = ({
+  username,
+  sample,
+}) => {
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
   const [showQr, setShowQr] = useState(false);
+  const [referrals, setReferrals] = useState<Referrals | null>(sample ?? null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const link = inviteUrl(username);
+
+  useEffect(() => {
+    if (sample) return;
+    let active = true;
+    loadReferrals()
+      .then((result) => active && setReferrals(result))
+      .catch((error: unknown) => active && setLoadError((error as Error).message));
+    return () => {
+      active = false;
+    };
+  }, [sample]);
 
   const text = username
     ? `Schreib mir auf StarYak Chat! Mein Benutzername: ${username}`
     : 'Schreib mir auf StarYak Chat!';
-  const message = `${text}\n${INVITE_URL}`;
+  const message = `${text}\n${link}`;
   const canShare = typeof navigator.share === 'function';
 
   const copy = async () => {
@@ -31,7 +47,7 @@ export const InviteCard: React.FC<{ username: string | null }> = ({ username }) 
 
   const share = async () => {
     try {
-      await navigator.share({ title: 'StarYak Chat', text, url: INVITE_URL });
+      await navigator.share({ title: 'StarYak Chat', text, url: link });
     } catch (error) {
       // Abbrechen ist kein Fehler.
       if ((error as { name?: string }).name !== 'AbortError') await copy();
@@ -45,7 +61,7 @@ export const InviteCard: React.FC<{ username: string | null }> = ({ username }) 
         <h3 className="text-base font-extrabold text-snow">Freunde einladen</h3>
       </div>
       <p className="text-sm leading-relaxed text-mist">
-        Gefällt dir StarYak? Empfiehl es weiter und hilf uns, zu wachsen. Das wird verschickt:
+        Teile deinen persönlichen Link und sammle Ränge. Das wird verschickt:
       </p>
       <p className="select-text whitespace-pre-line rounded-2xl border border-line bg-night/70 px-4 py-3 text-sm leading-relaxed text-snow [overflow-wrap:anywhere]">
         {message}
@@ -74,7 +90,7 @@ export const InviteCard: React.FC<{ username: string | null }> = ({ username }) 
           WhatsApp
         </a>
         <a
-          href={`https://t.me/share/url?url=${encodeURIComponent(INVITE_URL)}&text=${encodeURIComponent(text)}`}
+          href={`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`}
           target="_blank"
           rel="noreferrer"
           className="sse-btn-ghost sy-tap"
@@ -96,10 +112,12 @@ export const InviteCard: React.FC<{ username: string | null }> = ({ username }) 
       ) : null}
       {showQr ? (
         <div className="flex flex-col items-center gap-2 pt-2">
-          <QrCodeImage value={INVITE_URL} size={200} alt="QR-Code zur Anmeldung bei StarYak Chat" />
+          <QrCodeImage value={link} size={200} alt="QR-Code zur Anmeldung bei StarYak Chat" />
           <p className="text-center text-xs text-mist">Mit der Handykamera scannen und Konto erstellen.</p>
         </div>
       ) : null}
+      {referrals ? <ReferralStatus referrals={referrals} /> : null}
+      {loadError ? <Alert tone="error">{loadError}</Alert> : null}
     </section>
   );
 };

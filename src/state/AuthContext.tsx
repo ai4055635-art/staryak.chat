@@ -10,6 +10,7 @@ import type { Session, User } from '@supabase/supabase-js';
 import { SITE_URL, isSupabaseConfigured, supabase } from '../lib/supabase';
 import { mapAuthError, mapDataError } from '../lib/errors';
 import { ensureRealtimeConnected, onAppResume } from '../lib/appResume';
+import { clearInvitedBy, getInvitedBy } from '../lib/referral';
 import { isAccountMode, type AccountMode } from '../lib/modes';
 import { disablePush, unregisterNativePush } from '../lib/push';
 import { AUTH_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, withTimeout } from '../lib/async';
@@ -306,6 +307,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               display_name: cleanName.slice(0, DISPLAY_NAME_MAX),
               username: cleanUsername,
               account_mode: accountMode,
+              invited_by: getInvitedBy() ?? undefined,
             },
             emailRedirectTo: SITE_URL,
           },
@@ -313,6 +315,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         AUTH_TIMEOUT_MS
       );
       if (error) throw new Error(mapAuthError(error));
+      clearInvitedBy();
       if (data.session) {
         const { error: codeError } = await withTimeout(
           supabase.rpc('sy_set_recovery_code', {
