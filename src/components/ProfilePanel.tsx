@@ -30,11 +30,9 @@ import {
   isPushSupported,
   type PushPermissionState,
 } from '../lib/push';
-import { accountModeLabel, type AccountMode } from '../lib/modes';
 import { Avatar } from './Avatar';
 import { AppDownloads } from './AppDownloads';
 import { InviteCard } from './InviteCard';
-import { ModeSelector } from './ModeSelector';
 import { QrLoginPanel } from './QrLoginPanel';
 import { QrScanner, type QrScanResult } from './QrScanner';
 import { Alert, ErrorState } from './StateViews';
@@ -62,7 +60,6 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
     profileError,
     updateProfile,
     updateUsername,
-    setAccountMode,
     setRecoveryCode,
     refreshProfile,
     signOut,
@@ -80,9 +77,6 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const [showQr, setShowQr] = useState(false);
   const [showScanner, setShowScanner] = useState(false);
-  const [modeSaving, setModeSaving] = useState(false);
-  const [modeError, setModeError] = useState<string | null>(null);
-  const [modeOk, setModeOk] = useState(false);
   const [pushPermission, setPushPermission] = useState<PushPermissionState | 'loading'>('loading');
   const [pushEnabled, setPushEnabled] = useState(false);
   const [nativePush, setNativePush] = useState(false);
@@ -247,23 +241,6 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
     } catch (err) {
       setSignOutError(err instanceof Error ? err.message : 'Abmelden fehlgeschlagen.');
       setSigningOut(false);
-    }
-  };
-
-  const handleModeChange = async (mode: AccountMode) => {
-    if (mode === profile?.account_mode || modeSaving) return;
-    setModeSaving(true);
-    setModeError(null);
-    setModeOk(false);
-    try {
-      await setAccountMode(mode);
-      setModeOk(true);
-    } catch (err) {
-      setModeError(
-        err instanceof Error ? err.message : 'Bereich konnte nicht gespeichert werden.'
-      );
-    } finally {
-      setModeSaving(false);
     }
   };
 
@@ -674,23 +651,6 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({ variant, platform = 
         ) : (
           <p className="text-xs text-mist">Noch kein Support-Zugriff.</p>
         )}
-      </section>
-
-      <section className="sse-card flex flex-col gap-3 p-5">
-        <div>
-          <h3 className="text-base font-extrabold text-snow">Wofür nutzt du StarYak?</h3>
-          <p className="mt-1 text-sm leading-relaxed text-mist">
-            Aktuell: {accountModeLabel(profile?.account_mode ?? null)}. Alles ist
-            kostenlos. Deine Chats bleiben erhalten.
-          </p>
-        </div>
-        {modeError ? <Alert tone="error">{modeError}</Alert> : null}
-        {modeOk ? <Alert tone="success">Bereich gespeichert.</Alert> : null}
-        <ModeSelector
-          value={profile?.account_mode ?? null}
-          onSelect={(mode) => void handleModeChange(mode)}
-          disabled={modeSaving}
-        />
       </section>
 
       <section className="sse-card flex flex-col gap-3 p-5">

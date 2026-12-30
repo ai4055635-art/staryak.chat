@@ -1,5 +1,5 @@
 import React from 'react';
-import { Gamepad2, MessageCircle, Plus, UserRound, type LucideIcon } from 'lucide-react';
+import { MessageCircle, Plus, UserRound, type LucideIcon } from 'lucide-react';
 import type { ConnectionState } from '../types';
 import type { MainTab } from '../hooks/useChatSession';
 import { Avatar } from './Avatar';
@@ -18,15 +18,12 @@ interface ChatShellProps {
   onNew: () => void;
   list: React.ReactNode;
   thread: React.ReactNode;
-  /** null blendet den Bereich „Spielen“ aus. */
-  games: React.ReactNode;
   profile: React.ReactNode;
   banner?: React.ReactNode;
 }
 
 const TABS: Array<{ id: MainTab; label: string; icon: LucideIcon }> = [
   { id: 'chats', label: 'Chats', icon: MessageCircle },
-  { id: 'games', label: 'Spielen', icon: Gamepad2 },
   { id: 'profile', label: 'Profil', icon: UserRound },
 ];
 
@@ -36,7 +33,6 @@ const TABS: Array<{ id: MainTab; label: string; icon: LucideIcon }> = [
  */
 export const ChatShell: React.FC<ChatShellProps> = (props) => {
   const { mobile, activeTab, thread } = props;
-  const tabs = props.games ? TABS : TABS.filter((tab) => tab.id !== 'games');
   const wide = (classes: string) => (mobile ? '' : classes);
   const threadOpen = activeTab === 'chats' && Boolean(thread);
 
@@ -56,7 +52,7 @@ export const ChatShell: React.FC<ChatShellProps> = (props) => {
       >
         <img src="/icon-192.png" alt="StarYak Chat" className="mb-4 h-11 w-11 rounded-2xl" />
         <nav className="flex flex-col gap-2" aria-label="Hauptnavigation">
-          {tabs.map(({ id, label, icon: Icon }) => (
+          {TABS.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               type="button"
@@ -122,17 +118,17 @@ export const ChatShell: React.FC<ChatShellProps> = (props) => {
           className="sse-scroll min-h-0 min-w-0 flex-1 overflow-y-auto px-3 pb-4 sm:px-6"
           style={{ paddingTop: 'max(1rem, env(safe-area-inset-top))' }}
         >
-          {activeTab === 'games' ? props.games : props.profile}
+          {props.profile}
         </main>
       )}
 
       {threadOpen ? null : (
         <nav
-          className={`grid shrink-0 ${tabs.length === 3 ? 'grid-cols-3' : 'grid-cols-2'} border-t border-line bg-night-2 pt-1.5 ${wide('lg:hidden')}`}
+          className={`grid shrink-0 grid-cols-2 border-t border-line bg-night-2 pt-1.5 ${wide('lg:hidden')}`}
           style={{ paddingBottom: 'max(0.375rem, env(safe-area-inset-bottom))' }}
           aria-label="Hauptnavigation"
         >
-          {tabs.map(({ id, label, icon: Icon }) => (
+          {TABS.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               type="button"

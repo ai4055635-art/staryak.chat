@@ -209,7 +209,7 @@ export const CreateChatDialog: React.FC<CreateChatDialogProps> = ({
                   value={title}
                   onChange={(event) => setTitle(event.target.value)}
                   className="sse-input"
-                  placeholder="z. B. Gaming Crew"
+                  placeholder="z. B. Familie"
                   maxLength={60}
                   autoFocus
                   disabled={busy}
@@ -225,7 +225,7 @@ export const CreateChatDialog: React.FC<CreateChatDialogProps> = ({
                   value={members}
                   onChange={(event) => setMembers(event.target.value)}
                   className="sse-input resize-none"
-                  placeholder="z. B. max_gamer, lena_99"
+                  placeholder="z. B. max_01, lena_99"
                   rows={3}
                   maxLength={1200}
                   disabled={busy}

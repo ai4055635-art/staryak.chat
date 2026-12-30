@@ -5,9 +5,6 @@ import { ChatList } from '../components/ChatList';
 import { InviteCard } from '../components/InviteCard';
 import { ChatShell } from '../components/ChatShell';
 import type { MainTab } from '../hooks/useChatSession';
-import type { GameRoom } from '../lib/games';
-import { DiscordBar } from '../components/DiscordBar';
-import { GamesView } from '../components/GamesView';
 import { ThreadView } from '../components/ThreadView';
 
 /**
@@ -26,7 +23,7 @@ const chat = (patch: Partial<ChatSummary> & { id: string }): ChatSummary => ({
 
 const CHATS: ChatSummary[] = [
   chat({ id: 'a', other_user_id: 'mira', other_name: 'Mira Beispiel', starred: true, last_body: 'Schau mal: https://www.staryak.chat', last_sender_id: 'mira', last_created_at: ago(2) }),
-  chat({ id: 'b', kind: 'group', title: 'Gaming am Freitag', member_count: 5, unread_count: 4, last_body: 'Wer ist heute dabei?', last_sender_id: 'tom', last_created_at: ago(26) }),
+  chat({ id: 'b', kind: 'group', title: 'Familie', member_count: 5, unread_count: 4, last_body: 'Wer ist heute dabei?', last_sender_id: 'tom', last_created_at: ago(26) }),
   chat({ id: 'c', other_user_id: 'tom', other_name: 'Tom Muster', last_body: 'Alles klar, bis morgen!', last_sender_id: ME, last_created_at: ago(190) }),
   chat({ id: 'd', other_user_id: 'lea', other_name: 'Lea Test', muted: true, unread_count: 12, last_body: 'Haha 😂', last_sender_id: 'lea', last_created_at: ago(1600) }),
 ];
@@ -44,7 +41,6 @@ const MESSAGES: MessageRow[] = [
   row('6', 'a', ME, 'Ich probiere es gleich aus. Danach schreibe ich dir, ob auch am Handy alles gut lesbar ist.', 8),
   row('7', 'a', 'mira', 'Schau mal: https://www.staryak.chat', 2),
   row('8', 'b', 'mira', 'Ich bin ab 20 Uhr da.', 40),
-  { ...row('12', 'b', '', 'Bin über Discord dabei!', 30), sender_id: null, guest_name: 'Nico', discord_message_id: '1' },
   row('9', 'b', 'tom', 'Wer ist heute dabei?', 26),
   row('10', 'c', ME, 'Alles klar, bis morgen!', 190),
   row('11', 'd', 'lea', 'Haha 😂', 1600),
@@ -54,16 +50,6 @@ const person = (id: string, display_name: string): PublicProfile => ({
   id, display_name, avatar_url: null, about: '', last_seen_at: null,
 });
 const PROFILES = { mira: person('mira', 'Mira Beispiel'), tom: person('tom', 'Tom Muster'), lea: person('lea', 'Lea Test') };
-
-const room = (id: string, patch: Partial<GameRoom>): GameRoom => ({
-  id, conversation_id: null, game: 'Minecraft', note: '', max_players: 5, players: 1, host_name: 'Tom Muster',
-  is_host: false, joined: false, created_at: ago(5), ...patch,
-});
-const ROOMS = [
-  room('r1', { note: 'Bauen auf dem Server, ab 20 Uhr', players: 3 }),
-  room('r2', { game: 'Rocket League', max_players: 3, players: 3, host_name: 'Lea Test' }),
-  room('r3', { game: 'Brawl Stars', note: 'Anfänger willkommen', is_host: true, joined: true, players: 2 }),
-];
 
 const FAILED: OutgoingMessage = {
   localId: 'x', conversationId: 'c', senderId: ME, body: 'Kommst du auch?', created_at: ago(1),
@@ -76,8 +62,6 @@ export const PreviewApp: React.FC = () => {
   const [messages, setMessages] = useState(MESSAGES);
   const [outgoing, setOutgoing] = useState<OutgoingMessage[]>([FAILED]);
   const [tab, setTab] = useState<MainTab>('chats');
-  const [showDiscord, setShowDiscord] = useState(true);
-  const nothing = async () => undefined;
   const selected = CHATS.find((item) => item.id === selectedId) ?? null;
 
   const add = (chatId: string, body: string) =>
@@ -127,17 +111,6 @@ export const PreviewApp: React.FC = () => {
                 <Icon className="h-5 w-5" />
               </button>
             ))}
-            notice={
-              selected.kind === 'group' && showDiscord ? (
-                <DiscordBar
-                  chatId={selected.id}
-                  status={{ application_id: '1', can_manage: true, connected: false, channel_name: null, has_error: false }}
-                  error={null}
-                  onRefresh={nothing}
-                  onClose={() => setShowDiscord(false)}
-                />
-              ) : null
-            }
             onBack={() => setSelectedId(null)}
             onLoadOlder={() => undefined}
             onReload={() => undefined}
@@ -150,18 +123,6 @@ export const PreviewApp: React.FC = () => {
             onDiscard={(id) => setOutgoing((prev) => prev.filter((entry) => entry.localId !== id))}
           />
         ) : null
-      }
-      games={
-        <GamesView
-          rooms={ROOMS}
-          loading={false}
-          error={null}
-          onReload={() => undefined}
-          onCreate={nothing}
-          onOpen={nothing}
-          onClose={nothing}
-          onReport={nothing}
-        />
       }
       profile={
         <div className="mx-auto max-w-xl overflow-y-auto p-5">

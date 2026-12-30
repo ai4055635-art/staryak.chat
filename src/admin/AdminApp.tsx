@@ -1,4 +1,3 @@
-import { ACCOUNT_MODE_OPTIONS, accountModeLabel } from '../lib/modes';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -68,10 +67,6 @@ function formatDateTime(value: string | null | undefined): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '–';
   return date.toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
-}
-
-function accountModeText(mode: string | null): string {
-  return mode ? accountModeLabel(mode) : '–';
 }
 
 function roleLabel(role: string | null | undefined): string {
@@ -575,10 +570,6 @@ export const AdminApp: React.FC<{ portal?: PortalMode }> = ({ portal = 'admin' }
                   {target.blocked ? 'Gesperrt' : 'Aktiv'}
                 </p>
                 <p>
-                  <span className="font-semibold text-snow">Bereich:</span>{' '}
-                  {accountModeText(target.account_mode)}
-                </p>
-                <p>
                   <span className="font-semibold text-snow">Mitglied seit:</span>{' '}
                   {formatDate(target.created_at)}
                 </p>
@@ -787,25 +778,6 @@ export const AdminApp: React.FC<{ portal?: PortalMode }> = ({ portal = 'admin' }
                       className="sse-input"
                       disabled={actionsDisabled}
                     />
-                  </div>
-                  <div>
-                    <label className="sse-input-label" htmlFor="support-mode">
-                      Kontobereich
-                    </label>
-                    <select
-                      id="support-mode"
-                      value={editMode}
-                      onChange={(event) => setEditMode(event.target.value)}
-                      className="sse-input"
-                      disabled={actionsDisabled}
-                    >
-                      <option value="">Kein Bereich</option>
-                      {ACCOUNT_MODE_OPTIONS.map((option) => (
-                        <option key={option.id} value={option.id}>
-                          {option.title}
-                        </option>
-                      ))}
-                    </select>
                   </div>
                 </div>
                 <div className="mt-3 flex flex-col gap-2 text-sm text-mist">

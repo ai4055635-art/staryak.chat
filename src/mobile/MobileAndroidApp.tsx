@@ -4,8 +4,6 @@ import { ChatList } from '../components/ChatList';
 import { ChatShell } from '../components/ChatShell';
 import { ChatThread } from '../components/ChatThread';
 import { CreateChatDialog } from '../components/CreateChatDialog';
-import { GamesPanel } from '../components/GamesPanel';
-import { OnboardingModeScreen } from '../components/OnboardingModeScreen';
 import { ProfilePanel } from '../components/ProfilePanel';
 import { ConfigMissingState, LoadingState } from '../components/StateViews';
 import { MobileLoginScreen } from './MobileLoginScreen';
@@ -52,13 +50,6 @@ export const MobileAndroidApp: React.FC<{ platform?: 'android' | 'ios' }> = ({ p
     );
   }
   if (!authenticated || !s.user) return <MobileLoginScreen platform={platform} />;
-  if (s.needsOnboarding) {
-    return (
-      <div className="sy-mobile-root">
-        <OnboardingModeScreen />
-      </div>
-    );
-  }
 
   const closeChat = () => {
     if (historyChat()) window.history.back();
@@ -95,7 +86,6 @@ export const MobileAndroidApp: React.FC<{ platform?: 'android' | 'ios' }> = ({ p
             <ChatThread chat={selectedChat} currentUserId={s.user.id} mobile onBack={closeChat} />
           ) : null
         }
-        games={s.gamesVisible ? <GamesPanel onOpenChat={s.openNewChat} /> : null}
         profile={<ProfilePanel variant="mobile" platform={platform} />}
       />
       <CreateChatDialog

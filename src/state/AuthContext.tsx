@@ -11,7 +11,6 @@ import { SITE_URL, isSupabaseConfigured, supabase } from '../lib/supabase';
 import { mapAuthError, mapDataError } from '../lib/errors';
 import { ensureRealtimeConnected, onAppResume } from '../lib/appResume';
 import { clearInvitedBy, getInvitedBy } from '../lib/referral';
-import { isAccountMode, type AccountMode } from '../lib/modes';
 import { disablePush, unregisterNativePush } from '../lib/push';
 import { AUTH_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, withTimeout } from '../lib/async';
 import { clearClientCaches } from '../lib/safeStorage';
@@ -31,7 +30,6 @@ import {
 export interface Profile {
   id: string;
   username: string;
-  account_mode: AccountMode | null;
   display_name: string;
   about: string;
   avatar_url: string | null;
@@ -66,8 +64,7 @@ interface AuthContextValue {
     password: string,
     displayName: string,
     username: string,
-    recoveryCode: string,
-    accountMode: AccountMode
+    recoveryCode: string
   ) => Promise<SignUpResult>;
   resetPasswordWithCode: (
     username: string,
@@ -79,13 +76,12 @@ interface AuthContextValue {
   signOut: () => Promise<void>;
   updateProfile: (patch: ProfilePatch) => Promise<void>;
   updateUsername: (username: string) => Promise<void>;
-  setAccountMode: (mode: AccountMode) => Promise<void>;
   refreshProfile: () => Promise<void>;
   requestPasswordReset: (email: string) => Promise<void>;
 }
 
 const PROFILE_COLUMNS =
-  'id, username, account_mode, display_name, about, avatar_url, onboarded, last_seen_at, created_at';
+  'id, username, display_name, about, avatar_url, onboarded, last_seen_at, created_at';
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -96,7 +92,6 @@ function normalizeProfileRow(data: unknown): Profile | null {
   return {
     id: String(row.id),
     username: String(row.username || ''),
-    account_mode: isAccountMode(row.account_mode) ? row.account_mode : null,
     display_name: String(row.display_name || ''),
     about: String(row.about || ''),
     avatar_url: row.avatar_url ? String(row.avatar_url) : null,
@@ -276,8 +271,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       password: string,
       displayName: string,
       username: string,
-      recoveryCode: string,
-      accountMode: AccountMode
+      recoveryCode: string
     ): Promise<SignUpResult> => {
       if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
       const cleanUsername = sanitizeUsername(username);
@@ -306,7 +300,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             data: {
               display_name: cleanName.slice(0, DISPLAY_NAME_MAX),
               username: cleanUsername,
-              account_mode: accountMode,
+              account_mode: 'personal',
               invited_by: getInvitedBy() ?? undefined,
             },
             emailRedirectTo: SITE_URL,
@@ -470,20 +464,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [userId]
   );
 
-  const setAccountMode = useCallback(
-    async (mode: AccountMode) => {
-      if (!supabase || !userId) throw new Error('Nicht angemeldet.');
-      const { data, error } = await withTimeout(
-        supabase.rpc('set_account_mode', { p_mode: mode }),
-        DEFAULT_TIMEOUT_MS
-      );
-      if (error) throw new Error(mapDataError(error, 'Bereich konnte nicht gespeichert werden.'));
-      const row = normalizeProfileRow(data);
-      if (row) setProfile(row);
-    },
-    [userId]
-  );
-
   const requestPasswordReset = useCallback(async (email: string) => {
     if (!supabase) throw new Error('Supabase ist nicht konfiguriert.');
     const cleanEmail = email.trim().toLowerCase();
@@ -529,7 +509,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       signOut,
       updateProfile,
       updateUsername,
-      setAccountMode,
       refreshProfile,
       requestPasswordReset,
     }),
@@ -547,7 +526,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       signOut,
       updateProfile,
       updateUsername,
-      setAccountMode,
       refreshProfile,
       requestPasswordReset,
     ]

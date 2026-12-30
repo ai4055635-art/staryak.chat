@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Eye,
   EyeOff,
-  Gamepad2,
   KeyRound,
   Link2,
   Loader2,
@@ -20,7 +19,6 @@ import { AppDownloads } from '../components/AppDownloads';
 import { Logo } from '../components/Logo';
 import { QrLoginPanel } from '../components/QrLoginPanel';
 import { Alert, ConfigMissingState, ConnectionBanner } from '../components/StateViews';
-import { DEFAULT_ACCOUNT_MODE, type AccountMode } from '../lib/modes';
 import { RegisterExtras } from '../components/RegisterExtras';
 import { usePersistentString } from '../hooks/usePersistentString';
 import {
@@ -61,7 +59,6 @@ export const WebAuthScreen: React.FC = () => {
   const [username, setUsername] = usePersistentString('staryak-draft:auth:username', '');
   const [showPassword, setShowPassword] = useState(false);
   const [registerEmail, setRegisterEmail] = useState('');
-  const [accountMode, setAccountMode] = useState<AccountMode>(DEFAULT_ACCOUNT_MODE);
   const [recoveryCode, setRecoveryCode] = useState('');
   const [resetUsername, setResetUsername] = usePersistentString(
     'staryak-draft:auth:reset-username',
@@ -166,8 +163,7 @@ export const WebAuthScreen: React.FC = () => {
         password,
         sanitizeDisplayName(displayName),
         cleanUsername,
-        cleanRecoveryCode,
-        accountMode
+        cleanRecoveryCode
       );
       if (result.needsEmailConfirmation) {
         setInfo('Konto erstellt. Du kannst dich jetzt anmelden.');
@@ -287,12 +283,6 @@ export const WebAuthScreen: React.FC = () => {
                 <Link2 className="h-3.5 w-3.5" />
               </span>
               Freunde kommen per Gast-Link im Browser dazu, auch ohne Konto.
-            </li>
-            <li className="flex items-start gap-2.5">
-              <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-brand/20 text-brand-soft">
-                <Gamepad2 className="h-3.5 w-3.5" />
-              </span>
-              Mitspieler finden und sofort im Gruppenchat schreiben.
             </li>
             <li className="flex items-start gap-2.5">
               <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-brand/20 text-brand-soft">
@@ -647,8 +637,6 @@ export const WebAuthScreen: React.FC = () => {
                 </p>
               </div>
               <RegisterExtras
-                mode={accountMode}
-                onMode={setAccountMode}
                 email={registerEmail}
                 onEmail={setRegisterEmail}
                 disabled={busy}
